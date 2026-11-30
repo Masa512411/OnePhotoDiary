@@ -88,7 +88,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('One Photo Diary'),
+        title: const Text('しおり日記'),
         centerTitle: true,
         backgroundColor: Colors.transparent,
         foregroundColor: Colors.black87,

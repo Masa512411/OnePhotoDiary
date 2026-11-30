@@ -42,6 +42,15 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({});
   });
 
+  testWidgets('AppBarにアプリ名を表示する', (tester) async {
+    await pumpHome(tester, dayOffset(0));
+
+    expect(
+      find.descendant(of: find.byType(AppBar), matching: find.text('しおり日記')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('記録の無い過去の日は「この日を記録する」を表示する', (tester) async {
     await pumpHome(tester, dayOffset(-1));
 

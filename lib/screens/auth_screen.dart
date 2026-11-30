@@ -47,7 +47,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
               ),
               const SizedBox(height: 24),
               const Text(
-                'One Photo Diary',
+                'しおり日記',
                 style: TextStyle(
                   fontSize: 24,
                   fontWeight: FontWeight.bold,
