@@ -1,16 +1,6 @@
-# one_photo_diary
+# しおり日記
 
-A new Flutter project.
+1日1枚の写真と一言で記録する日記アプリ(Flutter)。
 
-## Getting Started
-
-This project is a starting point for a Flutter application.
-
-A few resources to get you started if this is your first Flutter project:
-
-- [Lab: Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Cookbook: Useful Flutter samples](https://docs.flutter.dev/cookbook)
-
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+- [プライバシーポリシー](docs/privacy_policy.md)
+- [リリース手順](docs/release.md)

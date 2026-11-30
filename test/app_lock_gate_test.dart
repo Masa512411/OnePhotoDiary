@@ -134,6 +134,7 @@ void main() {
     // 認証前はアプリ本体を生成しない
     expect(find.text('ホーム'), findsNothing);
     expect(lockScreen, findsOneWidget);
+    expect(find.text('しおり日記'), findsOneWidget);
 
     // リトライで解除
     fake.authResult = true;
