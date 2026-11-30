@@ -65,7 +65,11 @@ Xcode の自動署名(Automatically manage signing)で署名します。
 1. Apple Developer Program に登録した Apple ID を、Xcode の Settings > Accounts に追加する。
 2. `ios/Runner.xcworkspace` を Xcode で開き、Runner ターゲットの Signing & Capabilities で次を設定する。
    - **Team**: 自分の開発チームを選ぶ(現在は未設定)。
-   - **Bundle Identifier**: 現在は `com.example.onePhotoDiary`。`com.example` で始まる ID は App Store に登録できないため、提出前に自分が管理する ID(例: `com.<自分のドメイン>.onePhotoDiary`)に変更し、App Store Connect にも同じ ID でアプリを登録する。
+   - **Bundle Identifier**: `io.github.masa512411.shiori`(設定済み。変更しない)。App Store Connect にも同じ ID でアプリを登録する。
 3. `flutter build ipa --release` でビルドし、Xcode の Organizer または Transporter でアップロードする。
 
-> アプリID(Android の `com.example.one_photo_diary`、iOS の Bundle ID)は、公開後に変えると別のアプリ扱いになります。ストアに公開する前に決めてください。
+## アプリID
+
+Android の applicationId と iOS の Bundle ID は、どちらも `io.github.masa512411.shiori` です。Google Play Console と App Store Connect でアプリを作成するときは、この ID で登録してください。
+
+> アプリIDは、公開後に変えると別のアプリ扱いになります(既存ユーザーに更新が届かず、端末内のデータも引き継がれません)。この ID は変更しないでください。

@@ -1,4 +1,4 @@
-package com.example.one_photo_diary
+package io.github.masa512411.shiori
 
 import android.os.Build
 import android.os.Bundle
