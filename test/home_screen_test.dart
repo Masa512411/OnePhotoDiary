@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:table_calendar/table_calendar.dart';
 import 'package:one_photo_diary/providers/calendar_provider.dart';
 import 'package:one_photo_diary/screens/home_screen.dart';
 
@@ -12,7 +13,11 @@ import 'helpers/fake_documents.dart';
 void main() {
   late ProviderContainer container;
 
-  Future<void> pumpHome(WidgetTester tester, DateTime selectedDay) async {
+  Future<void> pumpHome(
+    WidgetTester tester,
+    DateTime selectedDay, {
+    double textScale = 1.0,
+  }) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 2.0;
     addTearDown(tester.view.reset);
@@ -25,7 +30,15 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: const MaterialApp(home: HomeScreen()),
+        child: MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(textScale)),
+            child: child!,
+          ),
+          home: const HomeScreen(),
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -104,5 +117,258 @@ void main() {
     expect(find.text('日記を削除しました'), findsOneWidget);
     expect(find.text('昨日の一言'), findsNothing);
     expect(find.text('この日を記録する'), findsOneWidget);
+  });
+
+  /// 記録済みの日をストレージに入れておく（写真ファイルは無くてもよい）
+  Map<String, String> entryValues(DateTime day) {
+    final dateKey = day.toIso8601String().substring(0, 10);
+    return {
+      'diary_dates': jsonEncode([dateKey]),
+      'diary_$dateKey': jsonEncode({
+        'photo': 'a.jpg',
+        'caption': '記録',
+        'date': dateKey,
+      }),
+    };
+  }
+
+  /// eventLoader の型推論に左右されないよう、型引数を問わず探す
+  final calendarFinder = find.byWidgetPredicate((w) => w is TableCalendar);
+
+  IconButton todayButton(WidgetTester tester) =>
+      tester.widget<IconButton>(find.widgetWithIcon(IconButton, Icons.today));
+
+  group('今日へ戻る', () {
+    testWidgets('今日を表示中は無効', (tester) async {
+      await pumpHome(tester, dayOffset(0));
+
+      expect(find.byTooltip('今日へ戻る'), findsOneWidget);
+      expect(todayButton(tester).onPressed, isNull);
+    });
+
+    testWidgets('別の月を表示中は今月を表示して今日を選択する', (tester) async {
+      // 40日前は必ず別の月になる
+      await pumpHome(tester, dayOffset(-40));
+      expect(todayButton(tester).onPressed, isNotNull);
+      expect(find.text('この日を記録する'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('今日へ戻る'));
+      await tester.pumpAndSettle();
+
+      final state = container.read(calendarProvider);
+      final today = DateTime.now();
+      expect(isSameDay(state.selectedDay, today), isTrue);
+      expect(isSameDay(state.focusedDay, today), isTrue);
+      expect(find.text('写真を撮る'), findsOneWidget);
+      expect(todayButton(tester).onPressed, isNull);
+    });
+
+    testWidgets('同じ月で別の日を選択中も今日へ戻れる', (tester) async {
+      await pumpHome(tester, dayOffset(0));
+      // 今日と同じ月の別の日を選ぶ
+      final now = DateTime.now();
+      final other = DateTime.utc(now.year, now.month, now.day == 1 ? 2 : 1);
+      container.read(calendarProvider.notifier).selectDay(other, other);
+      await tester.pumpAndSettle();
+      expect(todayButton(tester).onPressed, isNotNull);
+
+      await tester.tap(find.byTooltip('今日へ戻る'));
+      await tester.pumpAndSettle();
+
+      expect(
+        isSameDay(container.read(calendarProvider).selectedDay, now),
+        isTrue,
+      );
+      expect(todayButton(tester).onPressed, isNull);
+    });
+
+    testWidgets('週表示で別の週を表示中は今週に戻る', (tester) async {
+      FlutterSecureStorage.setMockInitialValues({'calendar_format': 'week'});
+      await pumpHome(tester, dayOffset(0));
+      expect(todayButton(tester).onPressed, isNull);
+
+      // 前の週へ送ると、今日は選択中のままでも表示中のページに無い
+      await tester.tap(find.byIcon(Icons.chevron_left));
+      await tester.pumpAndSettle();
+      expect(todayButton(tester).onPressed, isNotNull);
+
+      await tester.tap(find.byTooltip('今日へ戻る'));
+      await tester.pumpAndSettle();
+
+      final state = container.read(calendarProvider);
+      expect(state.calendarFormat, CalendarFormat.week);
+      expect(isSameDay(state.focusedDay, DateTime.now()), isTrue);
+      expect(todayButton(tester).onPressed, isNull);
+    });
+  });
+
+  group('CalendarState.isShowingToday', () {
+    // 2026-12-17 は木曜日。日曜始まりの週は 12/13〜12/19
+    final today = DateTime(2026, 12, 17, 9);
+
+    test('月表示は同じ年月のページなら今日を表示中', () {
+      final state = CalendarState(
+        focusedDay: DateTime.utc(2026, 12, 1),
+        selectedDay: DateTime.utc(2026, 12, 17),
+      );
+      expect(state.isShowingToday(today), isTrue);
+      expect(
+        state
+            .copyWith(focusedDay: DateTime.utc(2026, 11, 1))
+            .isShowingToday(today),
+        isFalse,
+      );
+      expect(
+        state
+            .copyWith(selectedDay: DateTime.utc(2026, 12, 16))
+            .isShowingToday(today),
+        isFalse,
+      );
+    });
+
+    test('週表示は日曜始まりの同じ週なら今日を表示中', () {
+      final state = CalendarState(
+        calendarFormat: CalendarFormat.week,
+        focusedDay: DateTime.utc(2026, 12, 13),
+        selectedDay: DateTime.utc(2026, 12, 17),
+      );
+      expect(state.isShowingToday(today), isTrue);
+      expect(
+        state
+            .copyWith(focusedDay: DateTime.utc(2026, 12, 19))
+            .isShowingToday(today),
+        isTrue,
+      );
+      expect(
+        state
+            .copyWith(focusedDay: DateTime.utc(2026, 12, 12))
+            .isShowingToday(today),
+        isFalse,
+      );
+      expect(
+        state
+            .copyWith(focusedDay: DateTime.utc(2026, 12, 20))
+            .isShowingToday(today),
+        isFalse,
+      );
+    });
+  });
+
+  group('月/週表示の切り替え', () {
+    testWidgets('フォーマットボタンで週表示に切り替えて保存し、月表示に戻せる', (tester) async {
+      await pumpHome(tester, dayOffset(0));
+      expect(
+        container.read(calendarProvider).calendarFormat,
+        CalendarFormat.month,
+      );
+      final monthHeight = tester.getSize(calendarFinder).height;
+
+      // ボタンには切り替え先の形式が表示される
+      await tester.tap(find.text('週表示'));
+      await tester.pumpAndSettle();
+
+      expect(
+        container.read(calendarProvider).calendarFormat,
+        CalendarFormat.week,
+      );
+      expect(
+        await const FlutterSecureStorage().read(key: 'calendar_format'),
+        'week',
+      );
+      // 週表示ではカレンダーが縮み、下の記録表示エリアが広がる
+      final weekHeight = tester.getSize(calendarFinder).height;
+      expect(weekHeight, lessThan(monthHeight));
+      expect(find.text('写真を撮る'), findsOneWidget);
+
+      await tester.tap(find.text('月表示'));
+      await tester.pumpAndSettle();
+
+      expect(
+        container.read(calendarProvider).calendarFormat,
+        CalendarFormat.month,
+      );
+      expect(
+        await const FlutterSecureStorage().read(key: 'calendar_format'),
+        'month',
+      );
+    });
+
+    testWidgets('上スワイプで週表示、下スワイプで月表示に切り替わる', (tester) async {
+      await pumpHome(tester, dayOffset(0));
+
+      await tester.fling(calendarFinder, const Offset(0, -300), 1000);
+      await tester.pumpAndSettle();
+      expect(
+        container.read(calendarProvider).calendarFormat,
+        CalendarFormat.week,
+      );
+
+      await tester.fling(calendarFinder, const Offset(0, 300), 1000);
+      await tester.pumpAndSettle();
+      expect(
+        container.read(calendarProvider).calendarFormat,
+        CalendarFormat.month,
+      );
+    });
+
+    testWidgets('保存した週表示を起動時に復元し、選択日は保つ', (tester) async {
+      FlutterSecureStorage.setMockInitialValues({'calendar_format': 'week'});
+      final day = dayOffset(-1);
+      await pumpHome(tester, day);
+
+      final state = container.read(calendarProvider);
+      expect(state.calendarFormat, CalendarFormat.week);
+      expect(isSameDay(state.selectedDay, day), isTrue);
+      expect(find.text('週表示'), findsNothing);
+      expect(find.text('月表示'), findsOneWidget);
+    });
+
+    testWidgets('不明な保存値は月表示として扱う', (tester) async {
+      FlutterSecureStorage.setMockInitialValues({
+        'calendar_format': 'twoWeeks',
+      });
+      await pumpHome(tester, dayOffset(0));
+
+      expect(
+        container.read(calendarProvider).calendarFormat,
+        CalendarFormat.month,
+      );
+    });
+  });
+
+  group('文字サイズを大きくしても崩れない', () {
+    for (final format in ['month', 'week']) {
+      testWidgets('$format 表示で記録済みマークと曜日行が収まる', (tester) async {
+        final today = dayOffset(0);
+        FlutterSecureStorage.setMockInitialValues({
+          'calendar_format': format,
+          ...entryValues(today),
+        });
+        await pumpHome(tester, today, textScale: 2.0);
+
+        // ヘッダーや日付行がはみ出すと RenderFlex のオーバーフローで例外になる
+        expect(tester.takeException(), isNull);
+        expect(find.byTooltip('今日へ戻る'), findsOneWidget);
+
+        final calendar = calendarFinder;
+        final marker = find.descendant(
+          of: calendar,
+          matching: find.byIcon(Icons.check_circle),
+        );
+        expect(marker, findsOneWidget);
+        expect(
+          tester.getRect(marker).bottom,
+          lessThanOrEqualTo(tester.getRect(calendar).bottom),
+        );
+
+        // 曜日行の文字が行の高さに収まっている
+        final dow = find.descendant(of: calendar, matching: find.text('日'));
+        final dowRow = find.ancestor(of: dow, matching: find.byType(SizedBox));
+        expect(
+          tester.getRect(dow).bottom,
+          lessThanOrEqualTo(tester.getRect(dowRow.first).bottom),
+        );
+      });
+    }
   });
 }
