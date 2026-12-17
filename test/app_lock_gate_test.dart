@@ -189,6 +189,29 @@ void main() {
       expect(lockScreen, findsNothing);
     });
 
+    testWidgets('設定画面でオフにした後、アプリを再起動しても起動時に認証しない', (tester) async {
+      // 1回目の起動: ロック解除してから、本人確認を経てオフにする
+      fake = FakeLocalAuthentication();
+      await pumpApp(tester);
+      expect(fake.authenticateCalls, 1);
+      expect(
+        await container.read(appLockSettingsProvider.notifier).setEnabled(false),
+        isTrue,
+      );
+      expect(fake.authenticateCalls, 2);
+
+      // プロセスを終了して起動し直す（保存先はそのまま、状態はすべて作り直す）
+      await tester.pumpWidget(const SizedBox());
+      container.dispose();
+      fake = FakeLocalAuthentication(authResult: false);
+      await pumpApp(tester);
+
+      expect(fake.authenticateCalls, 0);
+      expect(container.read(authProvider).status, AuthStatus.disabled);
+      expect(find.text('ホーム'), findsOneWidget);
+      expect(lockScreen, findsNothing);
+    });
+
     testWidgets('オフなら長時間離脱しても復帰時にロックしない', (tester) async {
       saveSettings(enabled: false);
       fake = FakeLocalAuthentication();
