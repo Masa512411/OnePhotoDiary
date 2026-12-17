@@ -2,9 +2,12 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../providers/app_lock_settings_provider.dart';
+import '../providers/auth_provider.dart';
 import '../providers/diary_provider.dart';
 import '../providers/reminder_provider.dart';
 import '../services/backup_service.dart';
@@ -13,6 +16,16 @@ import '../services/photo_storage.dart';
 /// プライバシーポリシーの公開URL
 final privacyPolicyUrl = Uri.parse(
   'https://github.com/Masa512411/OnePhotoDiary/blob/main/docs/privacy_policy.md',
+);
+
+/// お問い合わせ先（GitHub Issues）
+final contactUrl = Uri.parse(
+  'https://github.com/Masa512411/OnePhotoDiary/issues',
+);
+
+/// アプリのバージョン情報のProvider
+final packageInfoProvider = FutureProvider<PackageInfo>(
+  (ref) => PackageInfo.fromPlatform(),
 );
 
 /// URLを外部ブラウザで開く関数のProvider（テストで差し替え可能にする）
@@ -68,6 +81,52 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
     if (picked != null) {
       await ref.read(reminderProvider.notifier).setTime(picked);
+    }
+  }
+
+  String _formatLockAfter(Duration d) =>
+      d == Duration.zero ? 'すぐ' : '${d.inMinutes}分';
+
+  /// アプリロックのオン/オフを切り替える（オフにするときは端末認証が必要）
+  Future<void> _setAppLockEnabled(bool enabled) async {
+    try {
+      final changed = await ref
+          .read(appLockSettingsProvider.notifier)
+          .setEnabled(enabled);
+      if (!changed && !enabled) _showMessage('認証できなかったため、アプリロックはオンのままです');
+    } catch (e) {
+      debugPrint('アプリロック設定の保存に失敗しました: $e');
+      _showMessage('設定を保存できませんでした');
+    }
+  }
+
+  Future<void> _pickLockAfter() async {
+    final current = ref.read(appLockSettingsProvider).lockAfter;
+    final picked = await showDialog<Duration>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('再ロックまでの時間'),
+        children: [
+          for (final option in AppLockSettings.lockAfterOptions)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(context).pop(option),
+              child: Row(
+                children: [
+                  Expanded(child: Text(_formatLockAfter(option))),
+                  if (option == current)
+                    const Icon(Icons.check, color: Colors.blueGrey),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || picked == current) return;
+    try {
+      await ref.read(appLockSettingsProvider.notifier).setLockAfter(picked);
+    } catch (e) {
+      debugPrint('アプリロック設定の保存に失敗しました: $e');
+      _showMessage('設定を保存できませんでした');
     }
   }
 
@@ -252,16 +311,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     _showMessage('${contents.entries.length}件の日記を復元しました');
   }
 
-  /// プライバシーポリシーを外部ブラウザで開く
-  Future<void> _openPrivacyPolicy() async {
+  /// URLを外部ブラウザで開く。開けなかった場合は[failureMessage]を表示する
+  Future<void> _openUrl(Uri url, String failureMessage) async {
     bool opened;
     try {
-      opened = await ref.read(urlLauncherProvider)(privacyPolicyUrl);
+      opened = await ref.read(urlLauncherProvider)(url);
     } catch (e) {
-      debugPrint('プライバシーポリシーを開けませんでした: $e');
+      debugPrint('$failureMessage: $e');
       opened = false;
     }
-    if (!opened) _showMessage('プライバシーポリシーを開けませんでした');
+    if (!opened) _showMessage(failureMessage);
+  }
+
+  /// オープンソースライセンスの一覧を表示する
+  void _showLicenses(String? version) {
+    showLicensePage(
+      context: context,
+      applicationName: 'しおり日記',
+      applicationVersion: version,
+    );
   }
 
   /// ウィジェットの画面上の位置（iPadの共有シートの表示位置に使う）
@@ -274,6 +342,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final reminder = ref.watch(reminderProvider);
+    final appLock = ref.watch(appLockSettingsProvider);
+    // 端末に画面ロックがない場合はロックできないので設定を変えられないようにする
+    final lockUnsupported =
+        ref.watch(authProvider).status == AuthStatus.unsupported;
+    final packageInfo = ref.watch(packageInfoProvider).valueOrNull;
+    final version = packageInfo == null
+        ? null
+        : '${packageInfo.version}+${packageInfo.buildNumber}';
 
     return Scaffold(
       appBar: AppBar(
@@ -314,6 +390,43 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
             child: Text(
               'その日にすでに記録済みの場合、通知はスキップされます。',
+              style: TextStyle(fontSize: 12, color: Colors.black45),
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 24, 16, 8),
+            child: Text(
+              'アプリロック',
+              style: TextStyle(
+                fontSize: 12,
+                color: Colors.black54,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+          SwitchListTile(
+            title: const Text('アプリロックを使う'),
+            subtitle: Text(
+              lockUnsupported
+                  ? '端末に画面ロックが設定されていないため利用できません'
+                  : '起動時と復帰時に端末の認証を求めます',
+            ),
+            value: appLock.enabled,
+            activeThumbColor: Colors.blueGrey,
+            onChanged: lockUnsupported ? null : _setAppLockEnabled,
+          ),
+          ListTile(
+            title: const Text('再ロックまでの時間'),
+            subtitle: Text(_formatLockAfter(appLock.lockAfter)),
+            trailing: const Icon(Icons.timer_outlined),
+            enabled: appLock.enabled && !lockUnsupported,
+            onTap: appLock.enabled && !lockUnsupported ? _pickLockAfter : null,
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Text(
+              'アプリから離れてからこの時間が経つと、戻ったときに再び認証を求めます。'
+              'オフにするときは端末の認証が必要です。',
               style: TextStyle(fontSize: 12, color: Colors.black45),
             ),
           ),
@@ -370,7 +483,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ListTile(
             title: const Text('プライバシーポリシー'),
             trailing: const Icon(Icons.open_in_new),
-            onTap: _openPrivacyPolicy,
+            onTap: () =>
+                _openUrl(privacyPolicyUrl, 'プライバシーポリシーを開けませんでした'),
+          ),
+          ListTile(
+            title: const Text('お問い合わせ'),
+            subtitle: const Text('GitHubのIssuesで受け付けています'),
+            trailing: const Icon(Icons.open_in_new),
+            onTap: () => _openUrl(contactUrl, 'お問い合わせページを開けませんでした'),
+          ),
+          ListTile(
+            title: const Text('オープンソースライセンス'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _showLicenses(version),
+          ),
+          ListTile(
+            title: const Text('バージョン'),
+            trailing: Text(version ?? '-'),
           ),
         ],
       ),

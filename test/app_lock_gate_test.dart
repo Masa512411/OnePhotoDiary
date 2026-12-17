@@ -3,11 +3,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:one_photo_diary/providers/app_lock_settings_provider.dart';
 import 'package:one_photo_diary/providers/auth_provider.dart';
 import 'package:one_photo_diary/screens/app_lock_gate.dart';
 
 import 'helpers/fake_local_auth.dart';
+import 'helpers/fake_secure_storage.dart';
 
 void main() {
   late FakeLocalAuthentication fake;
@@ -16,13 +19,18 @@ void main() {
 
   late GlobalKey<NavigatorState> navigatorKey;
 
-  Future<void> pumpApp(WidgetTester tester, {bool settle = true}) async {
+  Future<void> pumpApp(
+    WidgetTester tester, {
+    bool settle = true,
+    List<Override> overrides = const [],
+  }) async {
     navigatorKey = GlobalKey<NavigatorState>();
     now = DateTime(2026, 1, 1, 12);
     container = ProviderContainer(
       overrides: [
         localAuthProvider.overrideWithValue(fake),
         relockTimerProvider.overrideWithValue(RelockTimer(now: () => now)),
+        ...overrides,
       ],
     );
     addTearDown(container.dispose);
@@ -82,6 +90,9 @@ void main() {
     now = now.add(duration);
     await resume(tester);
   }
+
+  // アプリロック設定は未保存（既定でロックあり）
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
   final lockScreen = find.text('もう一度認証する');
   final privacyCover = find.byKey(AppLockGate.privacyCoverKey);
@@ -156,6 +167,137 @@ void main() {
     await tester.pumpAndSettle();
     expect(lockScreen, findsNothing);
     expect(find.text('詳細画面'), findsOneWidget);
+  });
+
+  group('アプリロックの設定', () {
+    void saveSettings({bool enabled = true, int? lockAfterSeconds}) {
+      FlutterSecureStorage.setMockInitialValues({
+        'app_lock_enabled': enabled.toString(),
+        if (lockAfterSeconds != null)
+          'app_lock_after_seconds': lockAfterSeconds.toString(),
+      });
+    }
+
+    testWidgets('オフなら起動時に認証せずアプリ本体を表示する', (tester) async {
+      saveSettings(enabled: false);
+      fake = FakeLocalAuthentication();
+      await pumpApp(tester);
+
+      expect(fake.authenticateCalls, 0);
+      expect(container.read(authProvider).status, AuthStatus.disabled);
+      expect(find.text('ホーム'), findsOneWidget);
+      expect(lockScreen, findsNothing);
+    });
+
+    testWidgets('オフなら長時間離脱しても復帰時にロックしない', (tester) async {
+      saveSettings(enabled: false);
+      fake = FakeLocalAuthentication();
+      await pumpApp(tester);
+
+      await backgroundFor(tester, const Duration(hours: 1));
+
+      expect(fake.authenticateCalls, 0);
+      expect(find.text('ホーム'), findsOneWidget);
+      expect(lockScreen, findsNothing);
+      expect(privacyCover, findsNothing);
+    });
+
+    testWidgets('設定の読み込みが終わるまでアプリ本体を表示しない', (tester) async {
+      saveSettings(enabled: false);
+      fake = FakeLocalAuthentication();
+      final storage = _PendingSecureStorage();
+      await pumpApp(
+        tester,
+        settle: false,
+        overrides: [appLockStorageProvider.overrideWithValue(storage)],
+      );
+      await tester.pump();
+
+      expect(find.text('ホーム'), findsNothing);
+      expect(find.text('認証中...'), findsOneWidget);
+
+      storage.release.complete();
+      await tester.pumpAndSettle();
+
+      expect(fake.authenticateCalls, 0);
+      expect(find.text('ホーム'), findsOneWidget);
+    });
+
+    testWidgets('設定を読み込めなければオフが保存されていてもロックする', (tester) async {
+      saveSettings(enabled: false);
+      fake = FakeLocalAuthentication(authResult: false);
+      final storage = FakeSecureStorage()..failRead('app_lock_enabled');
+      await pumpApp(
+        tester,
+        overrides: [appLockStorageProvider.overrideWithValue(storage)],
+      );
+
+      expect(fake.authenticateCalls, 1);
+      expect(find.text('ホーム'), findsNothing);
+      expect(lockScreen, findsOneWidget);
+    });
+
+    testWidgets('5分に設定すると、60秒の離脱ではロックせず5分でロックする', (tester) async {
+      saveSettings(lockAfterSeconds: 300);
+      fake = FakeLocalAuthentication();
+      await pumpApp(tester);
+
+      await backgroundFor(tester, const Duration(seconds: 61));
+      expect(fake.authenticateCalls, 1);
+      expect(find.text('ホーム'), findsOneWidget);
+
+      fake.authResult = false;
+      await backgroundFor(tester, const Duration(minutes: 5));
+      expect(fake.authenticateCalls, 2);
+      expect(lockScreen, findsOneWidget);
+    });
+
+    testWidgets('「すぐ」に設定すると短い離脱でもロックする', (tester) async {
+      saveSettings(lockAfterSeconds: 0);
+      fake = FakeLocalAuthentication();
+      await pumpApp(tester);
+
+      fake.authResult = false;
+      await backgroundFor(tester, Duration.zero);
+
+      expect(fake.authenticateCalls, 2);
+      expect(lockScreen, findsOneWidget);
+    });
+
+    testWidgets('オフにするための本人確認による離脱では再ロックしない', (tester) async {
+      saveSettings(lockAfterSeconds: 0);
+      fake = FakeLocalAuthentication();
+      await pumpApp(tester);
+
+      // Androidのパスコード入力は別画面になり、アプリがバックグラウンドに入る
+      // （キャンセルしてオンのままでも、戻ったときにロック画面を出さない）
+      fake.pendingAuth = Completer<bool>();
+      final changed = container
+          .read(appLockSettingsProvider.notifier)
+          .setEnabled(false);
+      goBackground(tester);
+      fake.pendingAuth!.complete(false);
+      await resume(tester);
+
+      expect(await changed, isFalse);
+      expect(container.read(appLockSettingsProvider).enabled, isTrue);
+      expect(fake.authenticateCalls, 2);
+      expect(lockScreen, findsNothing);
+      expect(find.text('ホーム'), findsOneWidget);
+    });
+
+    testWidgets('オンに戻すと次の復帰からロックする', (tester) async {
+      saveSettings(enabled: false);
+      fake = FakeLocalAuthentication();
+      await pumpApp(tester);
+
+      await container.read(appLockSettingsProvider.notifier).setEnabled(true);
+      fake.authResult = false;
+      await backgroundFor(tester, const Duration(seconds: 61));
+
+      expect(fake.authenticateCalls, 1);
+      expect(lockScreen, findsOneWidget);
+    });
   });
 
   testWidgets('60秒以上バックグラウンドにいると復帰時に再認証する', (tester) async {
@@ -599,4 +741,23 @@ void main() {
       }),
     );
   });
+}
+
+/// 読み込みを[release]が完了するまで待たせるFlutterSecureStorage
+class _PendingSecureStorage extends FakeSecureStorage {
+  final release = Completer<void>();
+
+  @override
+  Future<String?> read({
+    required String key,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    await release.future;
+    return super.read(key: key);
+  }
 }

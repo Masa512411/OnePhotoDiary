@@ -148,6 +148,18 @@ void main() {
     expect(photos.reloadCalls, 1);
   });
 
+  testWidgets('アプリロックがオフでもリマインダーのタップで撮影画面を開く', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({'app_lock_enabled': 'false'});
+    await pumpApp(tester, authResult: false);
+    expect(lockScreen, findsNothing);
+
+    plugin.tap('reminder:21:0');
+    await tester.pumpAndSettle();
+
+    expect(camera, findsOneWidget);
+    expect(auth.authenticateCalls, 0);
+  });
+
   testWidgets('リマインダー以外の通知のタップでは遷移しない', (tester) async {
     await pumpApp(tester);
 

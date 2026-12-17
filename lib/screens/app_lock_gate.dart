@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../providers/app_lock_settings_provider.dart';
 import '../providers/auth_provider.dart';
 import 'auth_screen.dart';
 
@@ -86,14 +87,20 @@ class _AppLockGateState extends ConsumerState<AppLockGate> {
   void _onBackground() {
     _coverContent();
     // ロック中・認証ダイアログ表示中の離脱は再ロックの対象外
-    if (ref.read(authProvider).isUnlocked) {
+    // 設定変更の本人確認（Androidではパスコード入力が別画面になる）も同様
+    if (ref.read(authProvider).isUnlocked &&
+        !ref.read(authProvider.notifier).isConfirming) {
       ref.read(relockTimerProvider).markBackground();
     }
   }
 
   Future<void> _onResume() async {
     final notifier = ref.read(authProvider.notifier);
-    final shouldLock = ref.read(relockTimerProvider).shouldLockOnResume();
+    final shouldLock = ref
+        .read(relockTimerProvider)
+        .shouldLockOnResume(
+          lockAfter: ref.read(appLockSettingsProvider).lockAfter,
+        );
     if (ref.read(authProvider).status == AuthStatus.unsupported) {
       // 画面ロックなしの端末はロック画面を出さず、画面ロックが設定されたかだけ確認
       // 離脱中に画面ロックが設定されていたら、ロック画面に切り替わるまで覆ったままにする
@@ -104,6 +111,7 @@ class _AppLockGateState extends ConsumerState<AppLockGate> {
         return;
       }
     } else if (shouldLock) {
+      // 設定でアプリロックがオフならlock()は何もしない
       notifier.lock();
     }
     // ロックする場合も同じフレームでロック画面に切り替わるので、内容は見えない
