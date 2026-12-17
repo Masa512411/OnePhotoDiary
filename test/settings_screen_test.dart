@@ -2,45 +2,202 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:one_photo_diary/providers/app_lock_settings_provider.dart';
+import 'package:one_photo_diary/providers/auth_provider.dart';
 import 'package:one_photo_diary/providers/reminder_provider.dart';
 import 'package:one_photo_diary/screens/settings_screen.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import 'helpers/fake_documents.dart';
+import 'helpers/fake_local_auth.dart';
 import 'helpers/fake_notifications.dart';
 
 void main() {
   /// launcherに渡されたURLの記録
   late List<Uri> launched;
+  late FakeLocalAuthentication auth;
+  late ProviderContainer container;
 
   Future<void> pumpSettings(
-    WidgetTester tester,
-    Future<bool> Function(Uri) launcher,
-  ) async {
+    WidgetTester tester, [
+    Future<bool> Function(Uri)? launcher,
+  ]) async {
+    container = ProviderContainer(
+      overrides: [
+        notificationServiceProvider.overrideWithValue(
+          FakeNotificationService(),
+        ),
+        localAuthProvider.overrideWithValue(auth),
+        urlLauncherProvider.overrideWithValue(
+          launcher ??
+              (url) async {
+                launched.add(url);
+                return true;
+              },
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
     await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          notificationServiceProvider.overrideWithValue(
-            FakeNotificationService(),
-          ),
-          urlLauncherProvider.overrideWithValue(launcher),
-        ],
+      UncontrolledProviderScope(
+        container: container,
         child: const MaterialApp(home: SettingsScreen()),
       ),
     );
     await tester.pumpAndSettle();
   }
 
-  Future<void> tapPrivacyPolicy(WidgetTester tester) async {
-    final tile = find.text('プライバシーポリシー');
+  /// 項目が画面内に入るまでスクロールしてタップする
+  Future<void> tapTile(WidgetTester tester, String text) async {
+    final tile = find.text(text);
     await tester.scrollUntilVisible(tile, 100);
+    await tester.ensureVisible(tile);
+    await tester.pumpAndSettle();
     await tester.tap(tile);
     await tester.pumpAndSettle();
   }
 
+  Future<void> tapPrivacyPolicy(WidgetTester tester) =>
+      tapTile(tester, 'プライバシーポリシー');
+
+  Future<Map<String, String>> stored() =>
+      const FlutterSecureStorage().readAll();
+
+  final lockSwitch = find.widgetWithText(SwitchListTile, 'アプリロックを使う');
+
   setUp(() {
     setUpFakeDocumentsDirectory();
     FlutterSecureStorage.setMockInitialValues({});
+    PackageInfo.setMockInitialValues(
+      appName: 'しおり日記',
+      packageName: 'io.github.masa512411.shiori',
+      version: '1.2.3',
+      buildNumber: '45',
+      buildSignature: '',
+    );
     launched = [];
+    auth = FakeLocalAuthentication();
+  });
+
+  group('アプリロック', () {
+    testWidgets('既定はオン・1分で表示する', (tester) async {
+      await pumpSettings(tester);
+
+      expect(tester.widget<SwitchListTile>(lockSwitch).value, isTrue);
+      expect(find.text('1分'), findsOneWidget);
+    });
+
+    testWidgets('オフにすると端末認証を求め、成功したら保存する', (tester) async {
+      await pumpSettings(tester);
+
+      await tapTile(tester, 'アプリロックを使う');
+
+      expect(auth.authenticateCalls, 1);
+      expect(tester.widget<SwitchListTile>(lockSwitch).value, isFalse);
+      expect((await stored())['app_lock_enabled'], 'false');
+      // オフの間は再ロックまでの時間を変えられない
+      expect(
+        tester.widget<ListTile>(
+          find.widgetWithText(ListTile, '再ロックまでの時間'),
+        ).enabled,
+        isFalse,
+      );
+    });
+
+    testWidgets('認証に失敗したらオンのままにしてメッセージを表示する', (tester) async {
+      auth.authResult = false;
+      await pumpSettings(tester);
+
+      await tapTile(tester, 'アプリロックを使う');
+
+      expect(auth.authenticateCalls, 1);
+      expect(tester.widget<SwitchListTile>(lockSwitch).value, isTrue);
+      expect(find.text('認証できなかったため、アプリロックはオンのままです'), findsOneWidget);
+      expect(await stored(), isNot(contains('app_lock_enabled')));
+    });
+
+    testWidgets('オンに戻すときは認証しない', (tester) async {
+      FlutterSecureStorage.setMockInitialValues({'app_lock_enabled': 'false'});
+      await pumpSettings(tester);
+      expect(tester.widget<SwitchListTile>(lockSwitch).value, isFalse);
+
+      await tapTile(tester, 'アプリロックを使う');
+
+      expect(auth.authenticateCalls, 0);
+      expect(tester.widget<SwitchListTile>(lockSwitch).value, isTrue);
+    });
+
+    testWidgets('端末に画面ロックがなければ変更できず、理由を表示する', (tester) async {
+      auth = FakeLocalAuthentication(deviceSupported: [false]);
+      await pumpSettings(tester);
+      await container.read(authProvider.notifier).authenticate();
+      await tester.pumpAndSettle();
+
+      expect(find.text('端末に画面ロックが設定されていないため利用できません'), findsOneWidget);
+      expect(tester.widget<SwitchListTile>(lockSwitch).onChanged, isNull);
+      expect(
+        tester.widget<ListTile>(
+          find.widgetWithText(ListTile, '再ロックまでの時間'),
+        ).enabled,
+        isFalse,
+      );
+    });
+
+    testWidgets('再ロックまでの時間を選んで保存する', (tester) async {
+      await pumpSettings(tester);
+
+      await tapTile(tester, '再ロックまでの時間');
+      expect(find.text('すぐ'), findsOneWidget);
+      expect(find.text('15分'), findsOneWidget);
+      await tester.tap(find.text('5分'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('5分'), findsOneWidget);
+      expect(
+        container.read(appLockSettingsProvider).lockAfter,
+        const Duration(minutes: 5),
+      );
+      expect((await stored())['app_lock_after_seconds'], '300');
+    });
+  });
+
+  group('このアプリについて', () {
+    testWidgets('バージョンを表示する', (tester) async {
+      await pumpSettings(tester);
+
+      final version = find.text('1.2.3+45');
+      await tester.scrollUntilVisible(version, 100);
+      expect(version, findsOneWidget);
+    });
+
+    testWidgets('オープンソースライセンスをタップするとライセンス画面を開く', (tester) async {
+      await pumpSettings(tester);
+
+      await tapTile(tester, 'オープンソースライセンス');
+
+      final page = tester.widget<LicensePage>(find.byType(LicensePage));
+      expect(page.applicationName, 'しおり日記');
+      expect(page.applicationVersion, '1.2.3+45');
+    });
+
+    testWidgets('お問い合わせをタップするとGitHub Issuesを開く', (tester) async {
+      await pumpSettings(tester);
+
+      await tapTile(tester, 'お問い合わせ');
+
+      expect(launched, [
+        Uri.parse('https://github.com/Masa512411/OnePhotoDiary/issues'),
+      ]);
+      expect(find.text('お問い合わせページを開けませんでした'), findsNothing);
+    });
+
+    testWidgets('お問い合わせページを開けなければメッセージを表示する', (tester) async {
+      await pumpSettings(tester, (url) async => false);
+
+      await tapTile(tester, 'お問い合わせ');
+
+      expect(find.text('お問い合わせページを開けませんでした'), findsOneWidget);
+    });
   });
 
   testWidgets('プライバシーポリシーをタップすると公開URLを開く', (tester) async {
