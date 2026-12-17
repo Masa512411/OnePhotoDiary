@@ -51,10 +51,11 @@ final localAuthProvider = Provider<LocalAuthentication>(
 class AuthNotifier extends Notifier<AuthState> {
   LocalAuthentication get _localAuth => ref.read(localAuthProvider);
 
-  bool _isConfirming = false;
+  Future<bool>? _confirming;
 
-  /// 設定変更のための本人確認中か（認証画面による離脱を再ロックの対象外にする）
-  bool get isConfirming => _isConfirming;
+  /// 設定変更のための本人確認中なら、その結果（確認中でなければnull）
+  /// 確認中に復帰した場合は、結果が出てから再ロックを判定するために使う
+  Future<bool>? get confirming => _confirming;
 
   @override
   AuthState build() {
@@ -134,10 +135,20 @@ class AuthNotifier extends Notifier<AuthState> {
   /// ロック状態を変えずに端末認証を行う（設定変更の本人確認用）
   /// 認証できなかった場合・エラー・確認中の再呼び出しはfalse
   Future<bool> confirmIdentity(String reason) async {
-    if (_isConfirming) return false;
-    _isConfirming = true;
+    if (_confirming != null) return false;
+    final confirming = _confirm(reason);
+    _confirming = confirming;
     try {
-      return await _localAuth.authenticate(
+      return await confirming;
+    } finally {
+      _confirming = null;
+    }
+  }
+
+  Future<bool> _confirm(String reason) async {
+    final bool confirmed;
+    try {
+      confirmed = await _localAuth.authenticate(
         localizedReason: reason,
         options: const AuthenticationOptions(
           stickyAuth: true,
@@ -148,9 +159,11 @@ class AuthNotifier extends Notifier<AuthState> {
     } on PlatformException catch (e) {
       debugPrint('本人確認に失敗しました: ${e.code}');
       return false;
-    } finally {
-      _isConfirming = false;
     }
+    // 認証できたなら直前に解除したのと同じなので、認証画面による離脱では再ロックしない
+    // （失敗・キャンセル時は離脱時間に応じて通常どおり再ロックする）
+    if (confirmed) ref.read(relockTimerProvider).clear();
+    return confirmed;
   }
 
   /// 端末で認証（生体認証 or パスコード）が利用可能か
@@ -197,6 +210,9 @@ class RelockTimer {
   void markBackground() {
     _backgroundedAt ??= _now();
   }
+
+  /// バックグラウンドの記録を消す（直後の復帰では再ロックしない）
+  void clear() => _backgroundedAt = null;
 
   /// 復帰時に呼ぶ。猶予時間を超えていればtrue
   /// [lockAfter]を渡すと、その時間を猶予時間として使う（設定画面で選んだ時間）

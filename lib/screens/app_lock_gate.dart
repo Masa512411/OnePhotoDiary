@@ -87,15 +87,27 @@ class _AppLockGateState extends ConsumerState<AppLockGate> {
   void _onBackground() {
     _coverContent();
     // ロック中・認証ダイアログ表示中の離脱は再ロックの対象外
-    // 設定変更の本人確認（Androidではパスコード入力が別画面になる）も同様
-    if (ref.read(authProvider).isUnlocked &&
-        !ref.read(authProvider.notifier).isConfirming) {
+    if (ref.read(authProvider).isUnlocked) {
       ref.read(relockTimerProvider).markBackground();
     }
   }
 
   Future<void> _onResume() async {
     final notifier = ref.read(authProvider.notifier);
+    // 設定変更の本人確認中に復帰した場合は、結果が出るまで覆ったまま待つ
+    // （認証できれば再ロックせず、できなければ離脱時間に応じて再ロックする）
+    final confirming = notifier.confirming;
+    if (confirming != null) {
+      try {
+        await confirming;
+      } catch (_) {
+        // 失敗扱いとして、離脱時間に応じて判定する
+      }
+      if (!mounted) return;
+      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        return;
+      }
+    }
     final shouldLock = ref
         .read(relockTimerProvider)
         .shouldLockOnResume(
