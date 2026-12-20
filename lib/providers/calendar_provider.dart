@@ -3,6 +3,46 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:table_calendar/table_calendar.dart';
 
+/// 週の始まりの曜日（TableCalendar の表示と「今日を表示中か」の判定で共通に使う）
+const calendarStartingDayOfWeek = StartingDayOfWeek.sunday;
+
+const _calendarFormatKey = 'calendar_format';
+
+const _defaultCalendarStorage = FlutterSecureStorage(
+  aOptions: AndroidOptions(encryptedSharedPreferences: true),
+);
+
+/// 表示形式の保存に使うストレージ（テストで差し替えられるようProviderにしている）
+final calendarStorageProvider = Provider<FlutterSecureStorage>(
+  (ref) => _defaultCalendarStorage,
+);
+
+/// 現在時刻（テストで日付を固定できるようProviderにしている）
+final calendarClockProvider = Provider<DateTime Function()>(
+  (ref) => DateTime.now,
+);
+
+/// 起動時の表示形式
+/// 初回フレームから保存済みの形式で表示するため、main で [loadSavedCalendarFormat] の結果で上書きする
+final initialCalendarFormatProvider = Provider<CalendarFormat>(
+  (ref) => CalendarFormat.month,
+);
+
+/// 前回選んだ表示形式を読み込む（読み込み失敗や月・週以外の値は月表示として扱う）
+Future<CalendarFormat> loadSavedCalendarFormat([
+  FlutterSecureStorage storage = _defaultCalendarStorage,
+]) async {
+  try {
+    final value = await storage.read(key: _calendarFormatKey);
+    return value == CalendarFormat.week.name
+        ? CalendarFormat.week
+        : CalendarFormat.month;
+  } catch (e) {
+    debugPrint('カレンダー表示形式の読み込みに失敗しました: $e');
+    return CalendarFormat.month;
+  }
+}
+
 /// カレンダーの状態を保持するクラス
 class CalendarState {
   final CalendarFormat calendarFormat;
@@ -31,51 +71,38 @@ class CalendarState {
   bool isShowingToday(DateTime today) {
     if (!isSameDay(selectedDay, today)) return false;
     if (calendarFormat == CalendarFormat.week) {
-      // ページ送り後の focusedDay は週の先頭とは限らないため、日曜始まりの週で比べる
+      // ページ送り後の focusedDay は週の先頭とは限らないため、週の始まりの日で比べる
       return isSameDay(_startOfWeek(focusedDay), _startOfWeek(today));
     }
     return focusedDay.year == today.year && focusedDay.month == today.month;
   }
 
-  static DateTime _startOfWeek(DateTime day) =>
-      DateTime.utc(day.year, day.month, day.day - day.weekday % 7);
+  static DateTime _startOfWeek(DateTime day) {
+    final offset =
+        (day.weekday - getWeekdayNumber(calendarStartingDayOfWeek)) % 7;
+    return DateTime.utc(day.year, day.month, day.day - offset);
+  }
 }
 
 /// カレンダー状態を管理するNotifier
 class CalendarNotifier extends Notifier<CalendarState> {
-  static const _formatKey = 'calendar_format';
+  FlutterSecureStorage get _storage => ref.read(calendarStorageProvider);
 
-  static const _storage = FlutterSecureStorage(
-    aOptions: AndroidOptions(encryptedSharedPreferences: true),
-  );
-
-  /// 読み込み完了前にユーザーが表示形式を変えた場合は、読み込んだ値で上書きしない
-  bool _formatChanged = false;
+  /// 表示形式の保存を直列に実行するためのキュー（素早く切り替えても最後の値が残る）
+  Future<void> _saveQueue = Future.value();
 
   @override
   CalendarState build() {
-    _load();
-    final now = DateTime.now();
+    final today = _today();
     return CalendarState(
-      focusedDay: now,
-      selectedDay: now,
+      calendarFormat: ref.read(initialCalendarFormatProvider),
+      focusedDay: today,
+      selectedDay: today,
     );
   }
 
-  /// 前回選んだ表示形式を復元する（月・週以外の値は月表示として扱う）
-  Future<void> _load() async {
-    try {
-      final value = await _storage.read(key: _formatKey);
-      if (_formatChanged) return;
-      final format = value == CalendarFormat.week.name
-          ? CalendarFormat.week
-          : CalendarFormat.month;
-      // 選択日などは読み込み中に変わっている可能性があるため、表示形式だけ差し替える
-      state = state.copyWith(calendarFormat: format);
-    } catch (e) {
-      debugPrint('カレンダー表示形式の読み込みに失敗しました: $e');
-    }
-  }
+  /// カレンダーで選ぶ日と同じく、今日をUTCの0時で表す
+  DateTime _today() => normalizeDate(ref.read(calendarClockProvider)());
 
   /// 日付を選択する
   void selectDay(DateTime selectedDay, DateTime focusedDay) {
@@ -87,16 +114,19 @@ class CalendarNotifier extends Notifier<CalendarState> {
 
   /// 今月（今週）を表示して今日を選択する
   void goToToday() {
-    final now = DateTime.now();
-    state = state.copyWith(selectedDay: now, focusedDay: now);
+    final today = _today();
+    state = state.copyWith(selectedDay: today, focusedDay: today);
   }
 
   /// カレンダーフォーマットを変更し、次回起動時のために保存する
-  Future<void> changeFormat(CalendarFormat format) async {
-    _formatChanged = true;
+  Future<void> changeFormat(CalendarFormat format) {
     state = state.copyWith(calendarFormat: format);
+    return _saveQueue = _saveQueue.then((_) => _saveFormat(format));
+  }
+
+  Future<void> _saveFormat(CalendarFormat format) async {
     try {
-      await _storage.write(key: _formatKey, value: format.name);
+      await _storage.write(key: _calendarFormatKey, value: format.name);
     } catch (e) {
       debugPrint('カレンダー表示形式の保存に失敗しました: $e');
     }

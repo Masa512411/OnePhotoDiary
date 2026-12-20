@@ -20,7 +20,13 @@ void main() async {
   // 再インストール時にKeychainに残った古いデータを、Providerが読み込む前に消去する
   await InstallGuard.run();
   await NotificationService.instance.init();
-  final container = ProviderContainer();
+  // 保存済みの表示形式で初回フレームから表示する（月表示から一瞬切り替わらないように）
+  final calendarFormat = await loadSavedCalendarFormat();
+  final container = ProviderContainer(
+    overrides: [
+      initialCalendarFormatProvider.overrideWithValue(calendarFormat),
+    ],
+  );
   // ロック解除を待たずに起動時点でリマインダーを読み込み、予約を延長する
   container.read(reminderProvider);
   runApp(UncontrolledProviderScope(container: container, child: const MyApp()));
@@ -158,8 +164,7 @@ class _ReminderTapHandlerState extends ConsumerState<ReminderTapHandler> {
       if (recorded) {
         // 今日は記録済みなので撮影画面へは進まず、今日の記録を表示する
         // （ホーム以外の画面を開いている場合は、戻ったときに今日が選ばれている）
-        final now = DateTime.now();
-        ref.read(calendarProvider.notifier).selectDay(now, now);
+        ref.read(calendarProvider.notifier).goToToday();
         return;
       }
       cameraClosed = navigator.push(
