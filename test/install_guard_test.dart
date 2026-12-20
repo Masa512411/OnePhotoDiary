@@ -71,6 +71,30 @@ void main() {
       expect(await storage.readAll(), isEmpty);
     });
 
+    test('マーカーがなければアプリロックの設定を消して既定（オン）に戻す', () async {
+      // iOSではKeychainがアンインストール後も残るため、「オフ」を引き継がない
+      final documents = setUpFakeDocumentsDirectory();
+      createPhoto(documents, 'a.jpg');
+      FlutterSecureStorage.setMockInitialValues({
+        ...savedData,
+        'app_lock_enabled': 'false',
+        'app_lock_after_seconds': '900',
+      });
+
+      expect(await InstallGuard.run(), isFalse);
+      // 日記などのデータは消さない
+      expect(await storage.readAll(), savedData);
+    });
+
+    test('マーカーがあればアプリロックの設定は残す', () async {
+      final documents = setUpFakeDocumentsDirectory();
+      markerOf(documents).createSync();
+      FlutterSecureStorage.setMockInitialValues({'app_lock_enabled': 'false'});
+
+      expect(await InstallGuard.run(), isFalse);
+      expect(await storage.readAll(), {'app_lock_enabled': 'false'});
+    });
+
     test('写真を参照するデータがなければ設定は消さない', () async {
       final documents = setUpFakeDocumentsDirectory();
       FlutterSecureStorage.setMockInitialValues({'reminder_enabled': 'true'});

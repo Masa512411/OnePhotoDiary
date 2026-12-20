@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path/path.dart' as path;
+import '../providers/app_lock_settings_provider.dart';
 import '../providers/diary_provider.dart';
 import '../providers/photo_provider.dart';
 import 'photo_storage.dart';
@@ -27,6 +28,10 @@ class InstallGuard {
       final marker = File(path.join(documents.path, markerFileName));
       if (await marker.exists()) return false;
 
+      // アプリロックの「オフ」が引き継がれてロックなしで起動しないよう、既定（オン）に戻す
+      for (final key in AppLockSettingsNotifier.storageKeys) {
+        await _storage.delete(key: key);
+      }
       final isLeftover = await _isLeftoverFromPreviousInstall(documents);
       if (isLeftover) await _storage.deleteAll();
       await marker.create(recursive: true);

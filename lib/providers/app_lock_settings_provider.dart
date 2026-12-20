@@ -28,12 +28,21 @@ class AppLockSettings {
   );
 
   /// 再ロックまでの時間の選択肢
+  /// カメラ・ファイル選択・共有などからの復帰で毎回ロックされないよう、0秒（すぐ）は設けない
   static const lockAfterOptions = [
-    Duration.zero,
+    Duration(seconds: 30),
     Duration(minutes: 1),
     Duration(minutes: 5),
     Duration(minutes: 15),
   ];
+}
+
+/// アプリロックのオン/オフを切り替えた結果
+enum AppLockToggleResult {
+  changed, // 切り替えた
+  unchanged, // すでにその状態だった
+  busy, // 本人確認中のため無視した
+  notConfirmed, // 本人確認できなかったため変更しなかった
 }
 
 /// アプリロック設定の保存先（テストで読み書きの失敗を再現できるようにする）
@@ -44,64 +53,81 @@ final appLockStorageProvider = Provider<FlutterSecureStorage>(
 );
 
 class AppLockSettingsNotifier extends Notifier<AppLockSettings> {
-  static const _enabledKey = 'app_lock_enabled';
-  static const _lockAfterKey = 'app_lock_after_seconds';
+  static const enabledKey = 'app_lock_enabled';
+  static const lockAfterKey = 'app_lock_after_seconds';
+
+  /// 保存に使うキー（再インストール時に既定へ戻すために公開する）
+  static const storageKeys = [enabledKey, lockAfterKey];
 
   FlutterSecureStorage get _storage => ref.read(appLockStorageProvider);
 
-  final _ready = Completer<void>();
-
-  /// 保存済みの設定の読み込みが終わったか
-  bool get isLoaded => _ready.isCompleted;
+  /// 再ビルドのたびに作り直す（読み込みごとに完了を知らせる）
+  late Completer<void> _ready;
 
   /// 保存済みの設定の読み込みを待つ（失敗した場合も完了する）
   Future<void> get ready => _ready.future;
 
   @override
   AppLockSettings build() {
-    _load();
+    final ready = Completer<void>();
+    _ready = ready;
+    _load(ready);
     return AppLockSettings.defaultSettings;
   }
 
-  Future<void> _load() async {
+  Future<void> _load(Completer<void> ready) async {
     try {
-      final enabledStr = await _storage.read(key: _enabledKey);
-      final secondsStr = await _storage.read(key: _lockAfterKey);
+      final [enabledStr, secondsStr] = await Future.wait([
+        _storage.read(key: enabledKey),
+        _storage.read(key: lockAfterKey),
+      ]);
+      // 読み込み中に再ビルドされていたら、新しい読み込みに任せる
+      if (!identical(_ready, ready)) return;
       // 明示的にオフにした場合だけロックを外す
       final enabled = enabledStr != 'false';
-      final seconds = int.tryParse(secondsStr ?? '');
-      final lockAfter = AppLockSettings.lockAfterOptions.firstWhere(
-        (d) => d.inSeconds == seconds,
-        orElse: () => AppLockSettings.defaultSettings.lockAfter,
+      state = AppLockSettings(
+        enabled: enabled,
+        lockAfter: _parseLockAfter(secondsStr),
       );
-      state = AppLockSettings(enabled: enabled, lockAfter: lockAfter);
     } catch (e) {
       // 読み込めない場合はロックする側に倒す（既定値のまま）
       debugPrint('アプリロック設定の読み込みに失敗しました: $e');
     } finally {
-      _ready.complete();
+      ready.complete();
     }
   }
 
-  /// アプリロックのオン/オフを切り替える。変更した場合はtrue
+  static Duration _parseLockAfter(String? secondsStr) {
+    final seconds = int.tryParse(secondsStr ?? '');
+    // 以前の「すぐ」（0秒）は最も短い選択肢として扱う
+    if (seconds == 0) return AppLockSettings.lockAfterOptions.first;
+    return AppLockSettings.lockAfterOptions.firstWhere(
+      (d) => d.inSeconds == seconds,
+      orElse: () => AppLockSettings.defaultSettings.lockAfter,
+    );
+  }
+
+  /// アプリロックのオン/オフを切り替える
   /// オフにするときは他人が勝手に外せないよう端末認証を求め、
   /// 認証できなかった場合は変更しない
-  Future<bool> setEnabled(bool enabled) async {
-    if (enabled == state.enabled) return false;
-    if (!enabled &&
-        !await ref
-            .read(authProvider.notifier)
-            .confirmIdentity('アプリロックをオフにするには認証してください')) {
-      return false;
+  Future<AppLockToggleResult> setEnabled(bool enabled) async {
+    if (enabled == state.enabled) return AppLockToggleResult.unchanged;
+    if (!enabled) {
+      final auth = ref.read(authProvider.notifier);
+      // 連続タップなどで本人確認が重なった場合は、先の確認の結果に任せる
+      if (auth.confirming != null) return AppLockToggleResult.busy;
+      if (!await auth.confirmIdentity('アプリロックをオフにするには認証してください')) {
+        return AppLockToggleResult.notConfirmed;
+      }
     }
-    await _storage.write(key: _enabledKey, value: enabled.toString());
+    await _storage.write(key: enabledKey, value: enabled.toString());
     state = state.copyWith(enabled: enabled);
-    return true;
+    return AppLockToggleResult.changed;
   }
 
   Future<void> setLockAfter(Duration lockAfter) async {
     await _storage.write(
-      key: _lockAfterKey,
+      key: lockAfterKey,
       value: lockAfter.inSeconds.toString(),
     );
     state = state.copyWith(lockAfter: lockAfter);

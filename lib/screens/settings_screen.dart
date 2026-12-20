@@ -6,6 +6,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../app_info.dart';
 import '../providers/app_lock_settings_provider.dart';
 import '../providers/auth_provider.dart';
 import '../providers/diary_provider.dart';
@@ -47,6 +48,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   /// バックアップの書き出し・復元の処理中か（ボタンの無効化とインジケーター表示に使う）
   bool _isBackupBusy = false;
 
+  /// アプリロックの切り替え中か（本人確認中の再タップを受け付けない）
+  bool _isLockChanging = false;
+
   @override
   void initState() {
     super.initState();
@@ -85,18 +89,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }
 
   String _formatLockAfter(Duration d) =>
-      d == Duration.zero ? 'すぐ' : '${d.inMinutes}分';
+      d.inMinutes == 0 ? '${d.inSeconds}秒' : '${d.inMinutes}分';
 
   /// アプリロックのオン/オフを切り替える（オフにするときは端末認証が必要）
   Future<void> _setAppLockEnabled(bool enabled) async {
+    if (_isLockChanging) return;
+    setState(() => _isLockChanging = true);
     try {
-      final changed = await ref
+      final result = await ref
           .read(appLockSettingsProvider.notifier)
           .setEnabled(enabled);
-      if (!changed && !enabled) _showMessage('認証できなかったため、アプリロックはオンのままです');
+      if (result == AppLockToggleResult.notConfirmed) {
+        _showMessage('認証できなかったため、アプリロックはオンのままです');
+      }
     } catch (e) {
       debugPrint('アプリロック設定の保存に失敗しました: $e');
       _showMessage('設定を保存できませんでした');
+    } finally {
+      if (mounted) setState(() => _isLockChanging = false);
     }
   }
 
@@ -327,7 +337,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   void _showLicenses(String? version) {
     showLicensePage(
       context: context,
-      applicationName: 'しおり日記',
+      applicationName: appName,
       applicationVersion: version,
     );
   }
@@ -346,6 +356,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     // 端末に画面ロックがない場合はロックできないので設定を変えられないようにする
     final lockUnsupported =
         ref.watch(authProvider).status == AuthStatus.unsupported;
+    final canPickLockAfter = appLock.enabled && !lockUnsupported;
     final packageInfo = ref.watch(packageInfoProvider).valueOrNull;
     final version = packageInfo == null
         ? null
@@ -413,14 +424,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             value: appLock.enabled,
             activeThumbColor: Colors.blueGrey,
-            onChanged: lockUnsupported ? null : _setAppLockEnabled,
+            onChanged: lockUnsupported || _isLockChanging
+                ? null
+                : _setAppLockEnabled,
           ),
           ListTile(
             title: const Text('再ロックまでの時間'),
             subtitle: Text(_formatLockAfter(appLock.lockAfter)),
             trailing: const Icon(Icons.timer_outlined),
-            enabled: appLock.enabled && !lockUnsupported,
-            onTap: appLock.enabled && !lockUnsupported ? _pickLockAfter : null,
+            enabled: canPickLockAfter,
+            onTap: canPickLockAfter ? _pickLockAfter : null,
           ),
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 8, 16, 0),

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -59,6 +61,65 @@ void main() {
       expect(settings.lockAfter, const Duration(minutes: 15));
     });
 
+    test('以前の「すぐ」（0秒）は30秒として読み込む', () async {
+      FlutterSecureStorage.setMockInitialValues({
+        'app_lock_after_seconds': '0',
+      });
+      final c = await createContainer();
+
+      expect(
+        c.read(appLockSettingsProvider).lockAfter,
+        const Duration(seconds: 30),
+      );
+    });
+
+    test('再ビルドしても例外にならず、保存済みの設定を読み直す', () async {
+      final c = await createContainer();
+      await const FlutterSecureStorage().write(
+        key: 'app_lock_enabled',
+        value: 'false',
+      );
+
+      c.invalidate(appLockSettingsProvider);
+      c.read(appLockSettingsProvider);
+      await c.notifier.ready;
+
+      expect(c.read(appLockSettingsProvider).enabled, isFalse);
+    });
+
+    test('読み込み中に再ビルドしたら、古い読み込みの結果で上書きしない', () async {
+      FlutterSecureStorage.setMockInitialValues({'app_lock_enabled': 'false'});
+      final gated = _HeldSecureStorage()..hold = Completer<void>();
+      final release = gated.hold!;
+      final c = ProviderContainer(
+        overrides: [
+          localAuthProvider.overrideWithValue(fake),
+          appLockStorageProvider.overrideWithValue(gated),
+        ],
+      );
+      addTearDown(c.dispose);
+      // 古い読み込みは「オフ」を読んだところで止めておく
+      c.read(appLockSettingsProvider);
+      final oldReady = c.notifier.ready;
+      await pumpEventQueue();
+
+      // その間にオンへ変わり、再ビルドされた読み込みが先に終わる
+      gated.hold = null;
+      await const FlutterSecureStorage().write(
+        key: 'app_lock_enabled',
+        value: 'true',
+      );
+      c.invalidate(appLockSettingsProvider);
+      c.read(appLockSettingsProvider);
+      await c.notifier.ready;
+      expect(c.read(appLockSettingsProvider).enabled, isTrue);
+
+      release.complete();
+      await oldReady;
+
+      expect(c.read(appLockSettingsProvider).enabled, isTrue);
+    });
+
     test('選択肢にない時間は既定の1分にする', () async {
       FlutterSecureStorage.setMockInitialValues({
         'app_lock_after_seconds': '42',
@@ -76,7 +137,6 @@ void main() {
       storage.failRead('app_lock_enabled');
       final c = await createContainer();
 
-      expect(c.notifier.isLoaded, isTrue);
       expect(c.read(appLockSettingsProvider).enabled, isTrue);
     });
   });
@@ -87,7 +147,7 @@ void main() {
 
       final changed = await c.notifier.setEnabled(false);
 
-      expect(changed, isTrue);
+      expect(changed, AppLockToggleResult.changed);
       expect(fake.authenticateCalls, 1);
       expect(c.read(appLockSettingsProvider).enabled, isFalse);
       expect((await stored())['app_lock_enabled'], 'false');
@@ -101,7 +161,7 @@ void main() {
 
       final changed = await c.notifier.setEnabled(false);
 
-      expect(changed, isFalse);
+      expect(changed, AppLockToggleResult.notConfirmed);
       expect(c.read(appLockSettingsProvider).enabled, isTrue);
       expect(await stored(), isNot(contains('app_lock_enabled')));
     });
@@ -112,9 +172,23 @@ void main() {
 
       final changed = await c.notifier.setEnabled(false);
 
-      expect(changed, isFalse);
+      expect(changed, AppLockToggleResult.notConfirmed);
       expect(c.read(appLockSettingsProvider).enabled, isTrue);
       expect(await stored(), isNot(contains('app_lock_enabled')));
+    });
+
+    test('本人確認中に再度オフにしようとしても無視し、確認も重ねない', () async {
+      final c = await createContainer();
+      fake.pendingAuth = Completer<bool>();
+
+      final first = c.notifier.setEnabled(false);
+      final second = await c.notifier.setEnabled(false);
+      fake.pendingAuth!.complete(true);
+
+      expect(second, AppLockToggleResult.busy);
+      expect(await first, AppLockToggleResult.changed);
+      expect(fake.authenticateCalls, 1);
+      expect(c.read(appLockSettingsProvider).enabled, isFalse);
     });
 
     test('オンにするのは認証不要', () async {
@@ -123,7 +197,7 @@ void main() {
 
       final changed = await c.notifier.setEnabled(true);
 
-      expect(changed, isTrue);
+      expect(changed, AppLockToggleResult.changed);
       expect(fake.authenticateCalls, 0);
       expect(c.read(appLockSettingsProvider).enabled, isTrue);
       expect((await stored())['app_lock_enabled'], 'true');
@@ -204,4 +278,25 @@ void main() {
 extension on ProviderContainer {
   AppLockSettingsNotifier get notifier =>
       read(appLockSettingsProvider.notifier);
+}
+
+/// 読み込んだ値を返すのを[hold]が完了するまで待たせるFlutterSecureStorage
+class _HeldSecureStorage extends FakeSecureStorage {
+  Completer<void>? hold;
+
+  @override
+  Future<String?> read({
+    required String key,
+    IOSOptions? iOptions,
+    AndroidOptions? aOptions,
+    LinuxOptions? lOptions,
+    WebOptions? webOptions,
+    MacOsOptions? mOptions,
+    WindowsOptions? wOptions,
+  }) async {
+    final waitFor = hold;
+    final value = await super.read(key: key);
+    if (waitFor != null) await waitFor.future;
+    return value;
+  }
 }
