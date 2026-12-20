@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:local_auth/error_codes.dart' as auth_error;
 import 'package:local_auth/local_auth.dart';
+import 'app_lock_settings_provider.dart';
 
 /// 認証の状態を表すenum
 enum AuthStatus {
@@ -10,6 +12,7 @@ enum AuthStatus {
   authenticated,  // 認証成功
   failed,         // 認証失敗
   unsupported,    // 端末に画面ロックが未設定（保護対象なしとして通す）
+  disabled,       // 設定でアプリロックがオフ（ロックせずに通す）
 }
 
 /// 認証状態を保持するクラス
@@ -24,7 +27,9 @@ class AuthState {
 
   /// ロックが解除されているか
   bool get isUnlocked =>
-      status == AuthStatus.authenticated || status == AuthStatus.unsupported;
+      status == AuthStatus.authenticated ||
+      status == AuthStatus.unsupported ||
+      status == AuthStatus.disabled;
 
   AuthState copyWith({
     AuthStatus? status,
@@ -46,6 +51,12 @@ final localAuthProvider = Provider<LocalAuthentication>(
 class AuthNotifier extends Notifier<AuthState> {
   LocalAuthentication get _localAuth => ref.read(localAuthProvider);
 
+  Future<bool>? _confirming;
+
+  /// 設定変更のための本人確認中なら、その結果（確認中でなければnull）
+  /// 確認中に復帰した場合は、結果が出てから再ロックを判定するために使う
+  Future<bool>? get confirming => _confirming;
+
   @override
   AuthState build() {
     return const AuthState();
@@ -59,6 +70,14 @@ class AuthNotifier extends Notifier<AuthState> {
       status: AuthStatus.authenticating,
       errorMessage: null,
     );
+
+    // 設定を読み込むまではロック画面のまま待つ（読み込めなければロックする）
+    final settings = ref.read(appLockSettingsProvider.notifier);
+    await settings.ready;
+    if (!ref.read(appLockSettingsProvider).enabled) {
+      state = state.copyWith(status: AuthStatus.disabled);
+      return;
+    }
 
     // 端末に画面ロックがなければ保護対象なしとして通す
     if (!await _isDeviceSupported()) {
@@ -105,9 +124,46 @@ class AuthNotifier extends Notifier<AuthState> {
   }
 
   /// ロック状態に戻す（バックグラウンド復帰時の再ロック用）
+  /// 設定でアプリロックがオフなら何もしない
   void lock() {
     if (!state.isUnlocked) return;
+    final settings = ref.read(appLockSettingsProvider.notifier);
+    if (settings.isLoaded && !ref.read(appLockSettingsProvider).enabled) return;
     state = const AuthState();
+  }
+
+  /// ロック状態を変えずに端末認証を行う（設定変更の本人確認用）
+  /// 認証できなかった場合・エラー・確認中の再呼び出しはfalse
+  Future<bool> confirmIdentity(String reason) async {
+    if (_confirming != null) return false;
+    final confirming = _confirm(reason);
+    _confirming = confirming;
+    try {
+      return await confirming;
+    } finally {
+      _confirming = null;
+    }
+  }
+
+  Future<bool> _confirm(String reason) async {
+    final bool confirmed;
+    try {
+      confirmed = await _localAuth.authenticate(
+        localizedReason: reason,
+        options: const AuthenticationOptions(
+          stickyAuth: true,
+          biometricOnly: false,
+          useErrorDialogs: false,
+        ),
+      );
+    } on PlatformException catch (e) {
+      debugPrint('本人確認に失敗しました: ${e.code}');
+      return false;
+    }
+    // 認証できたなら直前に解除したのと同じなので、認証画面による離脱では再ロックしない
+    // （失敗・キャンセル時は離脱時間に応じて通常どおり再ロックする）
+    if (confirmed) ref.read(relockTimerProvider).clear();
+    return confirmed;
   }
 
   /// 端末で認証（生体認証 or パスコード）が利用可能か
@@ -155,12 +211,16 @@ class RelockTimer {
     _backgroundedAt ??= _now();
   }
 
+  /// バックグラウンドの記録を消す（直後の復帰では再ロックしない）
+  void clear() => _backgroundedAt = null;
+
   /// 復帰時に呼ぶ。猶予時間を超えていればtrue
-  bool shouldLockOnResume() {
+  /// [lockAfter]を渡すと、その時間を猶予時間として使う（設定画面で選んだ時間）
+  bool shouldLockOnResume({Duration? lockAfter}) {
     final backgroundedAt = _backgroundedAt;
     _backgroundedAt = null;
     if (backgroundedAt == null) return false;
-    return _now().difference(backgroundedAt) >= _lockAfter;
+    return _now().difference(backgroundedAt) >= (lockAfter ?? _lockAfter);
   }
 }
 

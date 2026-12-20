@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:local_auth/error_codes.dart' as auth_error;
 import 'package:one_photo_diary/providers/auth_provider.dart';
@@ -17,6 +18,9 @@ void main() {
     addTearDown(c.dispose);
     return c;
   }
+
+  // アプリロック設定は未保存（既定でロックあり）
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
   Future<AuthState> authenticate() async {
     await container.read(authProvider.notifier).authenticate();
