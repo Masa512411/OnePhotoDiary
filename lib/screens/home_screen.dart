@@ -26,10 +26,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   static const double _daysOfWeekFontSize = 14.0;
   static const double _dayFontSize = 16.0;
 
+  late final AppLifecycleListener _lifecycleListener;
+
   @override
   void initState() {
     super.initState();
     initializeDateFormatting('ja_JP');
+    // バックグラウンド中に日付が変わった場合に、今日の表示と「今日へ戻る」を更新する
+    _lifecycleListener = AppLifecycleListener(
+      onResume: () {
+        if (mounted) setState(() {});
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _lifecycleListener.dispose();
+    super.dispose();
   }
 
   List<String> _getEventsForDay(DateTime day, DiaryState diaryState) {
@@ -81,6 +95,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final textScaler = MediaQuery.textScalerOf(context);
     final daysOfWeekHeight = textScaler.scale(_daysOfWeekFontSize) * 1.6;
     final rowHeight = max(52.0, textScaler.scale(_dayFontSize) * 1.6 + 12.0);
+
+    // 日付をまたいでも正しく判定できるよう、ビルドのたびに今日を取り直す
+    final now = ref.read(calendarClockProvider)();
+    final isShowingToday = calendarState.isShowingToday(now);
 
     final events = calendarState.selectedDay != null
         ? _getEventsForDay(calendarState.selectedDay!, diaryState)
@@ -144,7 +162,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             firstDay: DateTime.utc(2020, 1, 1),
             lastDay: DateTime.utc(2030, 12, 31),
             focusedDay: calendarState.focusedDay,
+            currentDay: now,
+            startingDayOfWeek: calendarStartingDayOfWeek,
             calendarFormat: calendarState.calendarFormat,
+            // 上下スワイプでも切り替わるため、大きい形式から順に並べる。
+            // フォーマットボタンには次の形式の名前が表示される
+            availableCalendarFormats: const {
+              CalendarFormat.month: '月表示',
+              CalendarFormat.week: '週表示',
+            },
             selectedDayPredicate: (day) =>
                 isSameDay(calendarState.selectedDay, day),
             onDaySelected: (selectedDay, focusedDay) {
@@ -175,10 +201,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 color: Color(0xFF6A6A6A),
               ),
             ),
-            headerStyle: const HeaderStyle(
-              formatButtonVisible: false,
-              titleCentered: true,
-            ),
+            headerStyle: const HeaderStyle(titleCentered: true),
             calendarStyle: const CalendarStyle(
               todayDecoration: BoxDecoration(
                 color: Colors.black12,
@@ -194,6 +217,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ),
             ),
             calendarBuilders: CalendarBuilders(
+              headerTitleBuilder: (context, day) =>
+                  _buildHeaderTitle(day, isShowingToday),
               markerBuilder: (context, date, events) {
                 if (events.isNotEmpty) {
                   return Positioned(
@@ -214,7 +239,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           Expanded(
             child: calendarState.selectedDay != null && events.isNotEmpty
                 ? _buildPhotoDetail(calendarState.selectedDay!)
-                : _buildEmptyState(calendarState.selectedDay),
+                : _buildEmptyState(calendarState.selectedDay, now),
           ),
         ],
       ),
@@ -226,12 +251,42 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  /// カレンダーヘッダーの年月と「今日へ戻る」ボタン
+  /// 文字サイズを大きくしても左右の矢印・フォーマットボタンと重ならないよう、年月は縮小して収める
+  Widget _buildHeaderTitle(DateTime day, bool isShowingToday) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Flexible(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              DateFormat.yMMMM('ja_JP').format(day),
+              style: const TextStyle(fontSize: 17.0),
+            ),
+          ),
+        ),
+        IconButton(
+          icon: const Icon(Icons.today),
+          tooltip: '今日へ戻る',
+          color: Colors.blueGrey,
+          visualDensity: VisualDensity.compact,
+          onPressed: isShowingToday
+              ? null
+              : () => ref.read(calendarProvider.notifier).goToToday(),
+        ),
+      ],
+    );
+  }
+
   Widget _buildPhotoDetail(DateTime selectedDay) {
     final dateKey = selectedDay.toIso8601String().substring(0, 10);
     final entryAsync = ref.watch(diaryEntryProvider(dateKey));
     return entryAsync.when(
       data: (entry) {
-        if (entry == null) return _buildEmptyState(selectedDay);
+        if (entry == null) {
+          return _buildEmptyState(selectedDay, ref.read(calendarClockProvider)());
+        }
         return SingleChildScrollView(
           padding: const EdgeInsets.all(24.0),
           child: Column(
@@ -285,7 +340,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         );
       },
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, st) => _buildEmptyState(selectedDay),
+      error: (e, st) =>
+          _buildEmptyState(selectedDay, ref.read(calendarClockProvider)()),
     );
   }
 
@@ -340,8 +396,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   /// 記録が無い日の表示
   /// 今日は撮影、過去の日はその日の記録ができる。未来の日は記録できない
-  Widget _buildEmptyState(DateTime? selectedDay) {
-    final todayKey = DateTime.now().toIso8601String().substring(0, 10);
+  Widget _buildEmptyState(DateTime? selectedDay, DateTime now) {
+    final todayKey = now.toIso8601String().substring(0, 10);
     final dateKey = selectedDay?.toIso8601String().substring(0, 10) ?? todayKey;
     // カレンダーの日付はUTCの0時で渡されるため、時刻ではなく日付の文字列で比べる
     final order = dateKey.compareTo(todayKey);
