@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -116,6 +118,26 @@ void main() {
       expect(await stored(), isNot(contains('app_lock_enabled')));
     });
 
+    testWidgets('本人確認中はスイッチを無効にし、誤ったメッセージを出さない', (tester) async {
+      auth.pendingAuth = Completer<bool>();
+      await pumpSettings(tester);
+
+      await tapTile(tester, 'アプリロックを使う');
+      expect(tester.widget<SwitchListTile>(lockSwitch).onChanged, isNull);
+      // 無効中の再タップは本人確認を重ねない
+      await tester.tap(lockSwitch);
+      await tester.pumpAndSettle();
+      expect(auth.authenticateCalls, 1);
+      expect(find.text('認証できなかったため、アプリロックはオンのままです'), findsNothing);
+
+      auth.pendingAuth!.complete(true);
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<SwitchListTile>(lockSwitch).value, isFalse);
+      expect(tester.widget<SwitchListTile>(lockSwitch).onChanged, isNotNull);
+      expect(find.text('認証できなかったため、アプリロックはオンのままです'), findsNothing);
+    });
+
     testWidgets('オンに戻すときは認証しない', (tester) async {
       FlutterSecureStorage.setMockInitialValues({'app_lock_enabled': 'false'});
       await pumpSettings(tester);
@@ -147,8 +169,9 @@ void main() {
       await pumpSettings(tester);
 
       await tapTile(tester, '再ロックまでの時間');
-      expect(find.text('すぐ'), findsOneWidget);
+      expect(find.text('30秒'), findsOneWidget);
       expect(find.text('15分'), findsOneWidget);
+      expect(find.text('すぐ'), findsNothing);
       await tester.tap(find.text('5分'));
       await tester.pumpAndSettle();
 

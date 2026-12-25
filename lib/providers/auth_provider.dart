@@ -126,9 +126,8 @@ class AuthNotifier extends Notifier<AuthState> {
   /// ロック状態に戻す（バックグラウンド復帰時の再ロック用）
   /// 設定でアプリロックがオフなら何もしない
   void lock() {
-    if (!state.isUnlocked) return;
-    final settings = ref.read(appLockSettingsProvider.notifier);
-    if (settings.isLoaded && !ref.read(appLockSettingsProvider).enabled) return;
+    // 解除済みならauthenticate()で設定の読み込みを待った後なので、設定は読み込み済み
+    if (!state.isUnlocked || !ref.read(appLockSettingsProvider).enabled) return;
     state = const AuthState();
   }
 

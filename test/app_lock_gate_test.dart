@@ -195,8 +195,10 @@ void main() {
       await pumpApp(tester);
       expect(fake.authenticateCalls, 1);
       expect(
-        await container.read(appLockSettingsProvider.notifier).setEnabled(false),
-        isTrue,
+        await container
+            .read(appLockSettingsProvider.notifier)
+            .setEnabled(false),
+        AppLockToggleResult.changed,
       );
       expect(fake.authenticateCalls, 2);
 
@@ -275,26 +277,44 @@ void main() {
       expect(lockScreen, findsOneWidget);
     });
 
-    testWidgets('「すぐ」に設定すると短い離脱でもロックする', (tester) async {
-      saveSettings(lockAfterSeconds: 0);
+    testWidgets('30秒に設定すると、29秒の離脱ではロックせず30秒でロックする', (tester) async {
+      saveSettings(lockAfterSeconds: 30);
       fake = FakeLocalAuthentication();
       await pumpApp(tester);
 
-      fake.authResult = false;
-      await backgroundFor(tester, Duration.zero);
+      await backgroundFor(tester, const Duration(seconds: 29));
+      expect(fake.authenticateCalls, 1);
+      expect(find.text('ホーム'), findsOneWidget);
 
+      fake.authResult = false;
+      await backgroundFor(tester, const Duration(seconds: 30));
       expect(fake.authenticateCalls, 2);
       expect(lockScreen, findsOneWidget);
     });
 
-    group('オフにするための本人確認による離脱', () {
-      late Future<bool> changed;
+    testWidgets('以前の「すぐ」（0秒）が保存されていたら30秒として扱う', (tester) async {
+      saveSettings(lockAfterSeconds: 0);
+      fake = FakeLocalAuthentication();
+      await pumpApp(tester);
 
-      /// 本人確認を始めてバックグラウンドへ移る
+      expect(
+        container.read(appLockSettingsProvider).lockAfter,
+        const Duration(seconds: 30),
+      );
+      await backgroundFor(tester, const Duration(seconds: 10));
+      expect(fake.authenticateCalls, 1);
+      expect(lockScreen, findsNothing);
+    });
+
+    group('オフにするための本人確認による離脱', () {
+      late Future<AppLockToggleResult> changed;
+
+      /// 本人確認を始めてバックグラウンドへ移り、[away]だけ離れる
       /// （Androidのパスコード入力は別画面になり、アプリがバックグラウンドに入る）
       Future<void> startConfirmAndLeave(
         WidgetTester tester, {
-        int lockAfterSeconds = 0,
+        int lockAfterSeconds = 30,
+        Duration away = const Duration(seconds: 30),
       }) async {
         saveSettings(lockAfterSeconds: lockAfterSeconds);
         fake = FakeLocalAuthentication();
@@ -304,6 +324,7 @@ void main() {
             .read(appLockSettingsProvider.notifier)
             .setEnabled(false);
         goBackground(tester);
+        now = now.add(away);
       }
 
       Future<void> finishConfirm(WidgetTester tester, bool result) async {
@@ -319,7 +340,7 @@ void main() {
         await finishConfirm(tester, true);
         await resume(tester);
 
-        expect(await changed, isTrue);
+        expect(await changed, AppLockToggleResult.changed);
         expect(lockScreen, findsNothing);
         expect(privacyCover, findsNothing);
         expect(find.text('ホーム'), findsOneWidget);
@@ -332,7 +353,7 @@ void main() {
         expect(privacyCover, findsOneWidget);
         await finishConfirm(tester, true);
 
-        expect(await changed, isTrue);
+        expect(await changed, AppLockToggleResult.changed);
         expect(lockScreen, findsNothing);
         expect(privacyCover, findsNothing);
         expect(find.text('ホーム'), findsOneWidget);
@@ -343,7 +364,7 @@ void main() {
         await finishConfirm(tester, false);
         await resume(tester);
 
-        expect(await changed, isFalse);
+        expect(await changed, AppLockToggleResult.notConfirmed);
         expect(container.read(appLockSettingsProvider).enabled, isTrue);
         expect(lockScreen, findsOneWidget);
       });
@@ -353,12 +374,12 @@ void main() {
         await resume(tester);
         await finishConfirm(tester, false);
 
-        expect(await changed, isFalse);
+        expect(await changed, AppLockToggleResult.notConfirmed);
         expect(lockScreen, findsOneWidget);
       });
 
       testWidgets('本人確認できたらオンのままでも認証画面による離脱では再ロックしない', (tester) async {
-        saveSettings(lockAfterSeconds: 0);
+        saveSettings(lockAfterSeconds: 30);
         fake = FakeLocalAuthentication();
         await pumpApp(tester);
         fake.pendingAuth = Completer<bool>();
@@ -366,6 +387,7 @@ void main() {
             .read(authProvider.notifier)
             .confirmIdentity('確認');
         goBackground(tester);
+        now = now.add(const Duration(seconds: 30));
         await finishConfirm(tester, true);
         await resume(tester);
 
@@ -375,23 +397,29 @@ void main() {
       });
 
       testWidgets('1分設定なら短い離脱でキャンセルしても再ロックしない', (tester) async {
-        await startConfirmAndLeave(tester, lockAfterSeconds: 60);
-        now = now.add(const Duration(seconds: 10));
+        await startConfirmAndLeave(
+          tester,
+          lockAfterSeconds: 60,
+          away: const Duration(seconds: 10),
+        );
         await finishConfirm(tester, false);
         await resume(tester);
 
-        expect(await changed, isFalse);
+        expect(await changed, AppLockToggleResult.notConfirmed);
         expect(lockScreen, findsNothing);
         expect(find.text('ホーム'), findsOneWidget);
       });
 
       testWidgets('確認中に長時間離れてキャンセルしたら再ロックする', (tester) async {
-        await startConfirmAndLeave(tester, lockAfterSeconds: 60);
-        now = now.add(const Duration(hours: 1));
+        await startConfirmAndLeave(
+          tester,
+          lockAfterSeconds: 60,
+          away: const Duration(hours: 1),
+        );
         await resume(tester);
         await finishConfirm(tester, false);
 
-        expect(await changed, isFalse);
+        expect(await changed, AppLockToggleResult.notConfirmed);
         expect(lockScreen, findsOneWidget);
       });
     });
