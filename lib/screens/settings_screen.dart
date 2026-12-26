@@ -11,8 +11,10 @@ import '../providers/app_lock_settings_provider.dart';
 import '../providers/auth_provider.dart';
 import '../providers/diary_provider.dart';
 import '../providers/reminder_provider.dart';
+import '../providers/theme_mode_provider.dart';
 import '../services/backup_service.dart';
 import '../services/photo_storage.dart';
+import '../theme.dart';
 
 /// プライバシーポリシーの公開URL
 final privacyPolicyUrl = Uri.parse(
@@ -124,7 +126,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 children: [
                   Expanded(child: Text(_formatLockAfter(option))),
                   if (option == current)
-                    const Icon(Icons.check, color: Colors.blueGrey),
+                    Icon(
+                      Icons.check,
+                      color: Theme.of(context).colorScheme.accent,
+                    ),
                 ],
               ),
             ),
@@ -138,6 +143,34 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       debugPrint('アプリロック設定の保存に失敗しました: $e');
       _showMessage('設定を保存できませんでした');
     }
+  }
+
+  Future<void> _pickThemeMode() async {
+    final current = ref.read(themeModeProvider);
+    final picked = await showDialog<ThemeMode>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('テーマ'),
+        children: [
+          for (final mode in ThemeMode.values)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(context).pop(mode),
+              child: Row(
+                children: [
+                  Expanded(child: Text(themeModeLabel(mode))),
+                  if (mode == current)
+                    Icon(
+                      Icons.check,
+                      color: Theme.of(context).colorScheme.accent,
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || picked == current) return;
+    await ref.read(themeModeProvider.notifier).setThemeMode(picked);
   }
 
   void _showMessage(String message) {
@@ -357,6 +390,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final lockUnsupported =
         ref.watch(authProvider).status == AuthStatus.unsupported;
     final canPickLockAfter = appLock.enabled && !lockUnsupported;
+    final themeMode = ref.watch(themeModeProvider);
     final packageInfo = ref.watch(packageInfoProvider).valueOrNull;
     final version = packageInfo == null
         ? null
@@ -366,28 +400,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       appBar: AppBar(
         title: const Text('設定'),
         centerTitle: true,
-        backgroundColor: Colors.transparent,
-        foregroundColor: Colors.black87,
-        elevation: 0,
       ),
       body: ListView(
         children: [
-          const Padding(
+          const _SectionHeader(
+            'リマインダー',
             padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
-            child: Text(
-              'リマインダー',
-              style: TextStyle(
-                fontSize: 12,
-                color: Colors.black54,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
           ),
           SwitchListTile(
             title: const Text('毎日の記録をリマインドする'),
             subtitle: const Text('指定した時刻に通知でお知らせします'),
             value: reminder.enabled,
-            activeThumbColor: Colors.blueGrey,
+            activeThumbColor: Theme.of(context).colorScheme.switchThumb,
             onChanged: (v) => ref.read(reminderProvider.notifier).setEnabled(v),
           ),
           ListTile(
@@ -397,23 +421,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             enabled: reminder.enabled,
             onTap: reminder.enabled ? _pickTime : null,
           ),
-          const Padding(
+          const _SectionNote(
+            'その日にすでに記録済みの場合、通知はスキップされます。',
             padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: Text(
-              'その日にすでに記録済みの場合、通知はスキップされます。',
-              style: TextStyle(fontSize: 12, color: Colors.black45),
-            ),
           ),
-          const Padding(
+          const _SectionHeader(
+            'アプリロック',
             padding: EdgeInsets.fromLTRB(16, 24, 16, 8),
-            child: Text(
-              'アプリロック',
-              style: TextStyle(
-                fontSize: 12,
-                color: Colors.black54,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
           ),
           SwitchListTile(
             title: const Text('アプリロックを使う'),
@@ -423,7 +437,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   : '起動時と復帰時に端末の認証を求めます',
             ),
             value: appLock.enabled,
-            activeThumbColor: Colors.blueGrey,
+            activeThumbColor: Theme.of(context).colorScheme.switchThumb,
             onChanged: lockUnsupported || _isLockChanging
                 ? null
                 : _setAppLockEnabled,
@@ -435,24 +449,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             enabled: canPickLockAfter,
             onTap: canPickLockAfter ? _pickLockAfter : null,
           ),
-          const Padding(
+          const _SectionNote(
+            'アプリから離れてからこの時間が経つと、戻ったときに再び認証を求めます。'
+            'オフにするときは端末の認証が必要です。',
             padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: Text(
-              'アプリから離れてからこの時間が経つと、戻ったときに再び認証を求めます。'
-              'オフにするときは端末の認証が必要です。',
-              style: TextStyle(fontSize: 12, color: Colors.black45),
-            ),
           ),
-          const Padding(
+          const _SectionHeader(
+            '表示',
             padding: EdgeInsets.fromLTRB(16, 24, 16, 8),
-            child: Text(
-              'バックアップ',
-              style: TextStyle(
-                fontSize: 12,
-                color: Colors.black54,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
+          ),
+          ListTile(
+            title: const Text('テーマ'),
+            subtitle: Text(themeModeLabel(themeMode)),
+            trailing: const Icon(Icons.brightness_6_outlined),
+            onTap: _pickThemeMode,
+          ),
+          const _SectionHeader(
+            'バックアップ',
+            padding: EdgeInsets.fromLTRB(16, 24, 16, 8),
           ),
           Builder(
             builder: (tileContext) => ListTile(
@@ -475,23 +489,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               padding: EdgeInsets.symmetric(vertical: 8),
               child: Center(child: CircularProgressIndicator()),
             ),
-          const Padding(
+          const _SectionNote(
+            '機種変更や端末の紛失に備えて、定期的に書き出しておくことをおすすめします。',
             padding: EdgeInsets.fromLTRB(16, 8, 16, 24),
-            child: Text(
-              '機種変更や端末の紛失に備えて、定期的に書き出しておくことをおすすめします。',
-              style: TextStyle(fontSize: 12, color: Colors.black45),
-            ),
           ),
-          const Padding(
+          const _SectionHeader(
+            'このアプリについて',
             padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Text(
-              'このアプリについて',
-              style: TextStyle(
-                fontSize: 12,
-                color: Colors.black54,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
           ),
           ListTile(
             title: const Text('プライバシーポリシー'),
@@ -515,6 +519,51 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             trailing: Text(version ?? '-'),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 設定の区切りの見出し
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader(this.text, {required this.padding});
+
+  final String text;
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: padding,
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 12,
+          color: Theme.of(context).colorScheme.secondaryText,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+    );
+  }
+}
+
+/// 設定項目の下に添える補足説明
+class _SectionNote extends StatelessWidget {
+  const _SectionNote(this.text, {required this.padding});
+
+  final String text;
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: padding,
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 12,
+          color: Theme.of(context).colorScheme.hintText,
+        ),
       ),
     );
   }

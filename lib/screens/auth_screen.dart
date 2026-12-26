@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../app_info.dart';
 import '../providers/auth_provider.dart';
+import '../theme.dart';
 
 class AuthScreen extends ConsumerStatefulWidget {
   const AuthScreen({super.key});
@@ -23,9 +24,11 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authProvider);
+    final colors = Theme.of(context).colorScheme;
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      // ロック中の画面の裏が透けないよう、不透明な背景色にする
+      backgroundColor: colors.lockBackground,
       body: Center(
         child: Padding(
           padding: const EdgeInsets.all(32.0),
@@ -37,36 +40,36 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                 width: 100,
                 height: 100,
                 decoration: BoxDecoration(
-                  color: Colors.blueGrey.shade50,
+                  color: colors.accentContainer,
                   borderRadius: BorderRadius.circular(24),
                 ),
                 child: Icon(
                   Icons.photo_camera,
                   size: 48,
-                  color: Colors.blueGrey.shade400,
+                  color: colors.lockIcon,
                 ),
               ),
               const SizedBox(height: 24),
-              const Text(
+              Text(
                 appName,
                 style: TextStyle(
                   fontSize: 24,
                   fontWeight: FontWeight.bold,
-                  color: Colors.black87,
+                  color: colors.onSurface,
                 ),
               ),
               const SizedBox(height: 48),
 
               // 認証中のインジケーター
               if (authState.status == AuthStatus.authenticating) ...[
-                const CircularProgressIndicator(
-                  color: Colors.blueGrey,
+                CircularProgressIndicator(
+                  color: colors.accent,
                 ),
                 const SizedBox(height: 16),
-                const Text(
+                Text(
                   '認証中...',
                   style: TextStyle(
-                    color: Colors.black54,
+                    color: colors.secondaryText,
                     fontSize: 16,
                   ),
                 ),
@@ -77,14 +80,14 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                 Icon(
                   Icons.lock_outline,
                   size: 64,
-                  color: Colors.blueGrey.shade300,
+                  color: colors.lockIconLight,
                 ),
                 const SizedBox(height: 16),
                 Text(
                   authState.errorMessage ?? '認証に失敗しました',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.redAccent,
+                  style: TextStyle(
+                    color: colors.errorText,
                     fontSize: 14,
                   ),
                 ),
@@ -96,8 +99,8 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                   icon: const Icon(Icons.lock_outline),
                   label: const Text('もう一度認証する'),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: Colors.blueGrey,
-                    foregroundColor: Colors.white,
+                    backgroundColor: colors.accent,
+                    foregroundColor: colors.onAccent,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 24,
                       vertical: 12,
@@ -114,13 +117,13 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                 Icon(
                   Icons.lock_outline,
                   size: 64,
-                  color: Colors.blueGrey.shade300,
+                  color: colors.lockIconLight,
                 ),
                 const SizedBox(height: 16),
-                const Text(
+                Text(
                   'ロックを解除してください',
                   style: TextStyle(
-                    color: Colors.black54,
+                    color: colors.secondaryText,
                     fontSize: 16,
                   ),
                 ),

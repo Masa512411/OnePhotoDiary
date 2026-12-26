@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../providers/photo_provider.dart';
 import 'selection_screen.dart';
+import '../theme.dart';
 
 class CameraScreen extends ConsumerStatefulWidget {
   const CameraScreen({super.key});
@@ -83,6 +84,7 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
     required IconData icon,
     required String label,
   }) {
+    final colors = Theme.of(context).colorScheme;
     return SizedBox(
       width: double.infinity,
       height: 56,
@@ -91,8 +93,8 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
         icon: Icon(icon),
         label: Text(label),
         style: ElevatedButton.styleFrom(
-          backgroundColor: Colors.blueGrey,
-          foregroundColor: Colors.white,
+          backgroundColor: colors.accent,
+          foregroundColor: colors.onAccent,
           elevation: 0,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(28),
@@ -124,13 +126,11 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
     List<File> takenPhotos,
     int maxPhotos,
   ) {
+    final colors = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
         title: const Text('今日の撮影'),
         centerTitle: true,
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        foregroundColor: Colors.black87,
       ),
       body: Column(
         children: [
@@ -139,7 +139,7 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
             '${takenPhotos.length} / $maxPhotos',
             style: const TextStyle(fontSize: 40, fontWeight: FontWeight.w300),
           ),
-          const Text('枚撮影済み', style: TextStyle(color: Colors.grey)),
+          Text('枚撮影済み', style: TextStyle(color: colors.hintText)),
           const SizedBox(height: 40),
           Expanded(
             child: takenPhotos.isEmpty
@@ -166,16 +166,17 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
                               errorBuilder: (_, _, _) => Container(
                                 width: double.infinity,
                                 height: double.infinity,
-                                color: Colors.grey[200],
+                                color: colors.photoPlaceholder,
                                 alignment: Alignment.center,
-                                child: const Icon(
+                                child: Icon(
                                   Icons.broken_image_outlined,
-                                  color: Colors.black26,
+                                  color: colors.photoPlaceholderIcon,
                                   size: 48,
                                 ),
                               ),
                             ),
                           ),
+                          // 写真の上に重ねる番号のため、テーマによらず固定の色にする
                           Positioned(
                             top: 4,
                             right: 4,
@@ -234,14 +235,14 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
                               );
                             },
                       style: OutlinedButton.styleFrom(
-                        side: const BorderSide(color: Colors.blueGrey),
+                        side: BorderSide(color: colors.accent),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(28),
                         ),
                       ),
-                      child: const Text(
+                      child: Text(
                         '今日の一枚を選ぶ',
-                        style: TextStyle(color: Colors.blueGrey),
+                        style: TextStyle(color: colors.accent),
                       ),
                     ),
                   ),
@@ -261,13 +262,21 @@ class _EmptyHint extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Center(
       child: Column(
         mainAxisSize: MainAxisSize.min,
-        children: const [
-          Icon(Icons.photo_camera_outlined, size: 64, color: Colors.black26),
-          SizedBox(height: 12),
-          Text('撮影するか、アルバムから選んでください', style: TextStyle(color: Colors.grey)),
+        children: [
+          Icon(
+            Icons.photo_camera_outlined,
+            size: 64,
+            color: colors.placeholderIcon,
+          ),
+          const SizedBox(height: 12),
+          Text(
+            '撮影するか、アルバムから選んでください',
+            style: TextStyle(color: colors.hintText),
+          ),
         ],
       ),
     );
@@ -282,6 +291,7 @@ class _SavingOverlay extends StatelessWidget {
   Widget build(BuildContext context) {
     return Stack(
       children: [
+        // 画面全体を暗くして操作できないことを示す（ダークでも暗くする色で固定）
         const ModalBarrier(dismissible: false, color: Colors.black38),
         Center(
           child: Card(

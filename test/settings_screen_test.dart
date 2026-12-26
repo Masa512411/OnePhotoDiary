@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:one_photo_diary/providers/app_lock_settings_provider.dart';
 import 'package:one_photo_diary/providers/auth_provider.dart';
 import 'package:one_photo_diary/providers/reminder_provider.dart';
+import 'package:one_photo_diary/providers/theme_mode_provider.dart';
 import 'package:one_photo_diary/screens/settings_screen.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
@@ -79,6 +80,44 @@ void main() {
     );
     launched = [];
     auth = FakeLocalAuthentication();
+  });
+
+  group('テーマ', () {
+    testWidgets('既定は「端末の設定に合わせる」で、選んだテーマを保存する', (tester) async {
+      await pumpSettings(tester);
+      expect(
+        find.descendant(
+          of: find.widgetWithText(ListTile, 'テーマ'),
+          matching: find.text('端末の設定に合わせる'),
+        ),
+        findsOneWidget,
+      );
+
+      await tapTile(tester, 'テーマ');
+      await tester.tap(find.text('ダーク'));
+      await tester.pumpAndSettle();
+
+      expect(container.read(themeModeProvider), ThemeMode.dark);
+      expect((await stored())['theme_mode'], 'dark');
+      expect(
+        find.descendant(
+          of: find.widgetWithText(ListTile, 'テーマ'),
+          matching: find.text('ダーク'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('同じテーマを選んだ場合は保存し直さない', (tester) async {
+      await pumpSettings(tester);
+
+      await tapTile(tester, 'テーマ');
+      await tester.tap(find.text('端末の設定に合わせる').last);
+      await tester.pumpAndSettle();
+
+      expect(container.read(themeModeProvider), ThemeMode.system);
+      expect(await stored(), isNot(contains('theme_mode')));
+    });
   });
 
   group('アプリロック', () {
