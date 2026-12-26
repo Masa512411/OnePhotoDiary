@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'app_info.dart';
@@ -7,6 +8,7 @@ import 'providers/calendar_provider.dart';
 import 'providers/diary_provider.dart';
 import 'providers/photo_provider.dart';
 import 'providers/reminder_provider.dart';
+import 'providers/theme_mode_provider.dart';
 import 'screens/app_lock_gate.dart';
 import 'screens/camera_screen.dart';
 import 'screens/editor_screen.dart';
@@ -15,17 +17,23 @@ import 'screens/selection_screen.dart';
 import 'services/backup_service.dart';
 import 'services/install_guard.dart';
 import 'services/notification_service.dart';
+import 'theme.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // 再インストール時にKeychainに残った古いデータを、Providerが読み込む前に消去する
   await InstallGuard.run();
   await NotificationService.instance.init();
-  // 保存済みの表示形式で初回フレームから表示する（月表示から一瞬切り替わらないように）
-  final calendarFormat = await loadSavedCalendarFormat();
+  // 保存済みの表示形式・テーマで初回フレームから表示する
+  // （月表示やライトテーマから一瞬切り替わらないように）
+  final (calendarFormat, themeMode) = await (
+    loadSavedCalendarFormat(),
+    loadSavedThemeMode(),
+  ).wait;
   final container = ProviderContainer(
     overrides: [
       initialCalendarFormatProvider.overrideWithValue(calendarFormat),
+      initialThemeModeProvider.overrideWithValue(themeMode),
     ],
   );
   // ロック解除を待たずに起動時点でリマインダーを読み込み、予約を延長する
@@ -46,25 +54,32 @@ Future<void> _deleteStaleBackupExports() async {
   }
 }
 
-class MyApp extends StatelessWidget {
+class MyApp extends ConsumerWidget {
   const MyApp({super.key});
 
   static final navigatorKey = GlobalKey<NavigatorState>();
 
+  static final _lightTheme = buildAppTheme(Brightness.light);
+  static final _darkTheme = buildAppTheme(Brightness.dark);
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     return MaterialApp(
       title: appName,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.blueGrey),
-        useMaterial3: true,
-      ),
+      theme: _lightTheme,
+      darkTheme: _darkTheme,
+      themeMode: ref.watch(themeModeProvider),
       navigatorKey: navigatorKey,
       home: const HomeScreen(),
       // 画面スタックの上にロック画面を重ねる
-      builder: (context, child) => AppLockGate(
-        navigatorKey: navigatorKey,
-        child: ReminderTapHandler(navigatorKey: navigatorKey, child: child!),
+      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+        // ナビゲーションバーやAppBarのない画面（ロック画面など）のステータスバーは
+        // ここで決まるため、テーマの明るさに合わせてアイコンが見えるようにする
+        value: systemOverlayStyleFor(Theme.of(context).brightness),
+        child: AppLockGate(
+          navigatorKey: navigatorKey,
+          child: ReminderTapHandler(navigatorKey: navigatorKey, child: child!),
+        ),
       ),
     );
   }

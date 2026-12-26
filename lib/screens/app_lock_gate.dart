@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../providers/app_lock_settings_provider.dart';
 import '../providers/auth_provider.dart';
+import '../theme.dart';
 import 'auth_screen.dart';
 
 /// アプリ全体にロック画面を重ねるゲート
@@ -202,10 +203,11 @@ class _AppLockGateState extends ConsumerState<AppLockGate> {
         if (!isUnlocked) const AuthScreen(),
         // 入力中のフォーカスを外さないよう、下の画面には手を加えず上から覆う
         if (_privacyCovered)
-          const Positioned.fill(
+          Positioned.fill(
             child: ColoredBox(
               key: AppLockGate.privacyCoverKey,
-              color: Colors.white,
+              // 下の画面が透けないよう、不透明な背景色で覆う
+              color: Theme.of(context).colorScheme.lockBackground,
             ),
           ),
       ],

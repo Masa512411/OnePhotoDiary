@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'editor_screen.dart';
+import '../theme.dart';
 
 class SelectionScreen extends StatefulWidget {
   final List<File> photos;
@@ -28,21 +29,19 @@ class _SelectionScreenState extends State<SelectionScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
         title: const Text('今日の一枚を選ぶ'),
         centerTitle: true,
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        foregroundColor: Colors.black87,
       ),
       body: Column(
         children: [
-          const Padding(
-            padding: EdgeInsets.all(16.0),
+          Padding(
+            padding: const EdgeInsets.all(16.0),
             child: Text(
               '今日撮った写真から、一番残したいものを選んでください。',
-              style: TextStyle(fontSize: 16, color: Colors.black54),
+              style: TextStyle(fontSize: 16, color: colors.secondaryText),
               textAlign: TextAlign.center,
             ),
           ),
@@ -68,13 +67,13 @@ class _SelectionScreenState extends State<SelectionScreen> {
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(16),
                       border: Border.all(
-                        color: isSelected ? Colors.blueGrey : Colors.transparent,
+                        color: isSelected ? colors.accent : Colors.transparent,
                         width: isSelected ? 4 : 0,
                       ),
                       boxShadow: [
                         if (isSelected)
                           BoxShadow(
-                            color: Colors.blueGrey.withValues(alpha: 0.3),
+                            color: colors.accent.withValues(alpha: 0.3),
                             blurRadius: 10,
                             spreadRadius: 2,
                           )
@@ -89,12 +88,13 @@ class _SelectionScreenState extends State<SelectionScreen> {
                             widget.photos[index],
                             fit: BoxFit.cover,
                             errorBuilder: (_, _, _) => Container(
-                              color: Colors.grey[200],
+                              color: colors.photoPlaceholder,
                               alignment: Alignment.center,
-                              child: const Icon(Icons.broken_image_outlined,
-                                  color: Colors.black26, size: 48),
+                              child: Icon(Icons.broken_image_outlined,
+                                  color: colors.photoPlaceholderIcon, size: 48),
                             ),
                           ),
+                          // 写真の上に重ねるため、テーマによらず暗い幕と白いチェックで表示する
                           if (isSelected)
                             Container(
                               color: Colors.black.withValues(alpha: 0.2),
@@ -122,8 +122,8 @@ class _SelectionScreenState extends State<SelectionScreen> {
               child: ElevatedButton(
                 onPressed: _selectedIndex != null ? _proceedToEditor : null,
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.blueGrey,
-                  foregroundColor: Colors.white,
+                  backgroundColor: colors.accent,
+                  foregroundColor: colors.onAccent,
                   elevation: 0,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(28),

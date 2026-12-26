@@ -9,6 +9,7 @@ import '../app_info.dart';
 import '../providers/diary_provider.dart';
 import '../providers/photo_provider.dart';
 import '../providers/calendar_provider.dart';
+import '../theme.dart';
 import 'camera_screen.dart';
 import 'editor_screen.dart';
 import 'entry_actions.dart';
@@ -101,6 +102,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final now = ref.read(calendarClockProvider)();
     final isShowingToday = calendarState.isShowingToday(now);
 
+    final colors = Theme.of(context).colorScheme;
+
     final events = calendarState.selectedDay != null
         ? _getEventsForDay(calendarState.selectedDay!, diaryState)
         : [];
@@ -109,9 +112,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       appBar: AppBar(
         title: const Text(appName),
         centerTitle: true,
-        backgroundColor: Colors.transparent,
-        foregroundColor: Colors.black87,
-        elevation: 0,
         actions: [
           IconButton(
             icon: const Icon(Icons.photo_library_outlined),
@@ -139,21 +139,25 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: Colors.blueGrey.shade50,
+                  color: colors.accentContainer,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.blueGrey.shade200),
+                  border: Border.all(color: colors.accentBorder),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.photo_library, color: Colors.blueGrey),
+                    Icon(Icons.photo_library, color: colors.onAccentContainer),
                     const SizedBox(width: 16),
-                    const Expanded(
+                    Expanded(
                       child: Text(
                         '今日の写真が未選択です\nタップして「今日の一枚」を選びましょう',
-                        style: TextStyle(color: Colors.blueGrey),
+                        style: TextStyle(color: colors.onAccentContainer),
                       ),
                     ),
-                    const Icon(Icons.arrow_forward_ios, size: 16, color: Colors.blueGrey),
+                    Icon(
+                      Icons.arrow_forward_ios,
+                      size: 16,
+                      color: colors.onAccentContainer,
+                    ),
                   ],
                 ),
               ),
@@ -192,28 +196,61 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             },
             daysOfWeekHeight: daysOfWeekHeight,
             rowHeight: rowHeight,
-            daysOfWeekStyle: const DaysOfWeekStyle(
+            // TableCalendar の既定の色はライト背景向けに固定されているため、
+            // ダークでも読めるようテーマの色で指定し直す
+            daysOfWeekStyle: DaysOfWeekStyle(
               weekdayStyle: TextStyle(
                 fontSize: _daysOfWeekFontSize,
-                color: Color(0xFF4F4F4F),
+                color: colors.onSurface.withValues(alpha: 0.72),
               ),
               weekendStyle: TextStyle(
                 fontSize: _daysOfWeekFontSize,
-                color: Color(0xFF6A6A6A),
+                color: colors.onSurface.withValues(alpha: 0.62),
               ),
             ),
-            headerStyle: const HeaderStyle(titleCentered: true),
-            calendarStyle: const CalendarStyle(
+            headerStyle: HeaderStyle(
+              titleCentered: true,
+              formatButtonTextStyle: TextStyle(
+                fontSize: 14.0,
+                color: colors.onSurface,
+              ),
+              formatButtonDecoration: BoxDecoration(
+                border: Border.fromBorderSide(
+                  BorderSide(color: colors.outline),
+                ),
+                borderRadius: const BorderRadius.all(Radius.circular(12.0)),
+              ),
+            ),
+            calendarStyle: CalendarStyle(
+              defaultTextStyle: TextStyle(color: colors.onSurface),
+              weekendTextStyle: TextStyle(
+                color: colors.onSurface.withValues(alpha: 0.72),
+              ),
+              outsideTextStyle: TextStyle(
+                color: colors.onSurface.withValues(alpha: 0.38),
+              ),
+              disabledTextStyle: TextStyle(
+                color: colors.onSurface.withValues(alpha: 0.3),
+              ),
+              // 今日は薄い丸、選択中の日は強調色の丸で区別する
+              todayTextStyle: TextStyle(
+                color: colors.onSurface,
+                fontSize: _dayFontSize,
+              ),
               todayDecoration: BoxDecoration(
-                color: Colors.black12,
+                color: colors.onSurface.withValues(alpha: 0.12),
                 shape: BoxShape.circle,
               ),
+              selectedTextStyle: TextStyle(
+                color: colors.onAccent,
+                fontSize: _dayFontSize,
+              ),
               selectedDecoration: BoxDecoration(
-                color: Colors.blueGrey,
+                color: colors.accent,
                 shape: BoxShape.circle,
               ),
               markerDecoration: BoxDecoration(
-                color: Colors.blueGrey,
+                color: colors.accent,
                 shape: BoxShape.circle,
               ),
             ),
@@ -228,7 +265,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     child: Icon(
                       Icons.check_circle,
                       size: 12.0,
-                      color: Colors.blueGrey,
+                      color: colors.accent,
                     ),
                   );
                 }
@@ -246,7 +283,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: _openCamera,
-        backgroundColor: Colors.blueGrey,
+        backgroundColor: colors.accent,
+        foregroundColor: colors.onAccent,
         child: const Icon(Icons.camera_alt),
       ),
     );
@@ -270,7 +308,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         IconButton(
           icon: const Icon(Icons.today),
           tooltip: '今日へ戻る',
-          color: Colors.blueGrey,
+          color: Theme.of(context).colorScheme.accent,
           visualDensity: VisualDensity.compact,
           onPressed: isShowingToday
               ? null
@@ -283,6 +321,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Widget _buildPhotoDetail(DateTime selectedDay) {
     final dateKey = selectedDay.toIso8601String().substring(0, 10);
     final entryAsync = ref.watch(diaryEntryProvider(dateKey));
+    final colors = Theme.of(context).colorScheme;
     return entryAsync.when(
       data: (entry) {
         if (entry == null) {
@@ -299,14 +338,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     child: Text(
                       DateFormat('yyyy年MM月dd日 (E)', 'ja_JP')
                           .format(selectedDay),
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.bold,
-                        color: Colors.black54,
+                        color: colors.secondaryText,
                       ),
                     ),
                   ),
-                  EntryActionsMenu(entry: entry, color: Colors.black54),
+                  EntryActionsMenu(entry: entry, color: colors.secondaryText),
                 ],
               ),
               const SizedBox(height: 8),
@@ -320,20 +359,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   errorBuilder: (_, _, _) => Container(
                     width: double.infinity,
                     height: 250,
-                    color: Colors.grey[200],
+                    color: colors.photoPlaceholder,
                     alignment: Alignment.center,
-                    child: const Icon(Icons.broken_image_outlined,
-                        color: Colors.black26, size: 48),
+                    child: Icon(Icons.broken_image_outlined,
+                        color: colors.photoPlaceholderIcon, size: 48),
                   ),
                 ),
               ),
               const SizedBox(height: 16),
               Text(
                 entry.caption,
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 16,
                   height: 1.6,
-                  color: Colors.black87,
+                  color: colors.onSurface,
                 ),
               ),
             ],
@@ -352,6 +391,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     if (streak == 0) return const SizedBox.shrink();
 
+    // 色付きのグラデーションの上に白い文字を置くため、テーマによらず固定の色にする
+    // （ダークでも背景が十分に濃く、白い文字が読める）
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
@@ -402,15 +443,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final dateKey = selectedDay?.toIso8601String().substring(0, 10) ?? todayKey;
     // カレンダーの日付はUTCの0時で渡されるため、時刻ではなく日付の文字列で比べる
     final order = dateKey.compareTo(todayKey);
+    final colors = Theme.of(context).colorScheme;
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Icon(Icons.photo_library_outlined, size: 48, color: Colors.grey[300]),
+          Icon(
+            Icons.photo_library_outlined,
+            size: 48,
+            color: colors.placeholderIcon,
+          ),
           const SizedBox(height: 16),
           Text(
             'この日の記録はありません',
-            style: TextStyle(color: Colors.grey[500]),
+            style: TextStyle(color: colors.hintText),
           ),
           const SizedBox(height: 8),
           if (order == 0)

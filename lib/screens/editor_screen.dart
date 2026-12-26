@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import '../providers/diary_provider.dart';
 import '../providers/photo_provider.dart';
 import 'entry_actions.dart';
+import '../theme.dart';
 
 /// 日記を記録・編集する画面
 ///
@@ -207,6 +208,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   }
 
   Widget _buildScaffold() {
+    final colors = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
         // 保存中は戻るボタンを無効化する
@@ -215,9 +217,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             : null,
         title: Text(widget.isEdit ? '編集する' : '記録する'),
         centerTitle: true,
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        foregroundColor: Colors.black87,
       ),
       // キーボードが表示されたときにスクロールできるようにする
       body: SingleChildScrollView(
@@ -229,10 +228,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
               Text(
                 DateFormat('yyyy年MM月dd日 (E)', 'ja_JP')
                     .format(DateTime.parse(widget.date!)),
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 18,
                   fontWeight: FontWeight.bold,
-                  color: Colors.black54,
+                  color: colors.secondaryText,
                 ),
               ),
               const SizedBox(height: 16),
@@ -249,10 +248,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                   errorBuilder: (_, _, _) => Container(
                     width: double.infinity,
                     height: 300,
-                    color: Colors.grey[200],
+                    color: colors.photoPlaceholder,
                     alignment: Alignment.center,
-                    child: const Icon(Icons.broken_image_outlined,
-                        color: Colors.black26, size: 48),
+                    child: Icon(Icons.broken_image_outlined,
+                        color: colors.photoPlaceholderIcon, size: 48),
                   ),
                 ),
               ),
@@ -269,10 +268,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             SizedBox(height: widget.isTodayFlow ? 32 : 16),
             Text(
               widget.isTodayFlow ? '今日の一言' : 'この日の一言',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.bold,
-                color: Colors.black54,
+                color: colors.secondaryText,
               ),
             ),
             const SizedBox(height: 16),
@@ -287,7 +286,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                   borderSide: BorderSide.none,
                 ),
                 filled: true,
-                fillColor: Colors.grey[100],
+                fillColor: colors.inputFill,
               ),
             ),
             const SizedBox(height: 32),
@@ -298,23 +297,23 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                 // 保存中は無効化して二重保存を防ぐ
                 onPressed: _isSaving ? null : _saveDiary,
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.blueGrey,
-                  foregroundColor: Colors.white,
+                  backgroundColor: colors.accent,
+                  foregroundColor: colors.onAccent,
                   // 保存中（無効化中）も見た目を保ちインジケーターを見やすくする
-                  disabledBackgroundColor: Colors.blueGrey,
-                  disabledForegroundColor: Colors.white,
+                  disabledBackgroundColor: colors.accent,
+                  disabledForegroundColor: colors.onAccent,
                   elevation: 0,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(28),
                   ),
                 ),
                 child: _isSaving
-                    ? const SizedBox(
+                    ? SizedBox(
                         width: 24,
                         height: 24,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: Colors.white,
+                          color: colors.onAccent,
                         ),
                       )
                     : const Text('保存する'),
